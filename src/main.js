@@ -2,63 +2,67 @@ import { loadSave } from './core/saveService.js';
 import {
   createInitialState,
   togglePosture,
-  addCameraShake,
 } from './core/state.js';
-import {
-  createRendererBundle,
-  buildEmptyCourtyard,
-} from './core/renderer.js';
+import { createRendererBundle } from './core/renderer.js';
 import { createInputController } from './core/input.js';
+import { loadLevel } from './levels/index.js';
+import { createPlayer } from './entities/player.js';
 
 const canvas = document.getElementById('game-canvas');
+const badgeTitle = document.querySelector('#status-badge strong');
 const statusText = document.getElementById('status-text');
 
 const saveData = loadSave();
 const state = createInitialState(saveData);
 const view = createRendererBundle(canvas);
-const courtyard = buildEmptyCourtyard(view.scene);
+const level = loadLevel(state.districtIndex, view.scene);
+const player = createPlayer(view.scene, level);
 const input = createInputController();
 
-// Clean Part 1 camera-pan verification inside the empty courtyard
-const PAN_SPEED = 11;
-const PAN_LIMIT = 12;
+if (badgeTitle) {
+  badgeTitle.textContent = `TETHER & SCARF — ${level.meta.name.toUpperCase()}`;
+}
 
 let lastTime = performance.now();
 let elapsedTime = 0;
+let critFlashTimer = 0;
 
 function update(dt) {
   const inp = input.sample();
 
-  // Temporary test controls to confirm input + camera shake + posture wiring
-  if (Math.abs(inp.moveX) > 0.01 || Math.abs(inp.moveZ) > 0.01) {
-    state.camera.targetX = Math.max(
-      -PAN_LIMIT,
-      Math.min(PAN_LIMIT, state.camera.targetX + inp.moveX * PAN_SPEED * dt)
-    );
-    state.camera.targetZ = Math.max(
-      -PAN_LIMIT,
-      Math.min(PAN_LIMIT, state.camera.targetZ + inp.moveZ * PAN_SPEED * dt)
-    );
-  }
-
   if (inp.posturePressed) {
-    const next = togglePosture(state);
-    if (statusText) statusText.textContent = `Posture: ${next}`;
+    togglePosture(state);
   }
 
-  if (inp.strikePressed) {
-    addCameraShake(state, 0.55);
-    if (statusText) statusText.textContent = 'Strike input OK';
+  // Brief hit-stop freeze on Momentum Crits for punchy impact feel
+  if (state.hitStop > 0) {
+    state.hitStop = Math.max(0, state.hitStop - dt);
+    view.updateCamera(state.camera, dt);
+    return;
   }
 
-  if (inp.grapplePressed) {
-    addCameraShake(state, 0.35);
-    if (statusText) statusText.textContent = 'Grapple input OK';
+  const pStatus = player.update(inp, state, elapsedTime, dt);
+  if (pStatus.strikeHit?.isCrit) {
+    critFlashTimer = 0.7;
   }
+  critFlashTimer = Math.max(0, critFlashTimer - dt);
 
-  courtyard.update(elapsedTime);
+  level.update(elapsedTime);
   view.updateAtmosphere(elapsedTime, dt);
   view.updateCamera(state.camera, dt);
+
+  if (statusText) {
+    const gasPct = Math.round((state.run.gas / state.run.maxGas) * 100);
+    if (critFlashTimer > 0) {
+      statusText.textContent = `MOMENTUM CRIT! · Gas ${gasPct}%`;
+    } else if (pStatus.isGrappling) {
+      statusText.textContent = `TETHERED · E/J to Crit · Gas ${gasPct}%`;
+    } else if (pStatus.isCritReady) {
+      statusText.textContent = `CRIT READY · E/J · Gas ${gasPct}%`;
+    } else {
+      statusText.textContent = `Gas ${gasPct}% · ${state.run.posture} · Space/Shift Grapple`;
+    }
+  }
 }
 
 function loop(now) {
