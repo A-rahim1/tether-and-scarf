@@ -1,60 +1,78 @@
-import './style.css'
-import heroImg from './assets/hero.png'
-import javascriptLogo from './assets/javascript.svg'
-import viteLogo from './assets/vite.svg'
-import { setupCounter } from './counter.js'
+import { loadSave } from './core/saveService.js';
+import {
+  createInitialState,
+  togglePosture,
+  addCameraShake,
+} from './core/state.js';
+import {
+  createRendererBundle,
+  buildEmptyCourtyard,
+} from './core/renderer.js';
+import { createInputController } from './core/input.js';
 
-document.querySelector('#app').innerHTML = `
-<section id="center">
-  <div class="hero">
-    <img src="${heroImg}" class="base" width="170" height="179">
-    <img src="${javascriptLogo}" class="framework" alt="JavaScript logo"/>
-    <img src="${viteLogo}" class="vite" alt="Vite logo" />
-  </div>
-  <div>
-    <h1>Get started</h1>
-    <p>Edit <code>src/main.js</code> and save to test <code>HMR</code></p>
-  </div>
-  <button id="counter" type="button" class="counter"></button>
-</section>
+const canvas = document.getElementById('game-canvas');
+const statusText = document.getElementById('status-text');
 
-<div class="ticks"></div>
+const saveData = loadSave();
+const state = createInitialState(saveData);
+const view = createRendererBundle(canvas);
+const courtyard = buildEmptyCourtyard(view.scene);
+const input = createInputController();
 
-<section id="next-steps">
-  <div id="docs">
-    <svg class="icon" role="presentation" aria-hidden="true"><use href="/icons.svg#documentation-icon"></use></svg>
-    <h2>Documentation</h2>
-    <p>Your questions, answered</p>
-    <ul>
-      <li>
-        <a href="https://vite.dev/" target="_blank">
-          <img class="logo" src="${viteLogo}" alt="" />
-          Explore Vite
-        </a>
-      </li>
-      <li>
-        <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript" target="_blank">
-          <img class="button-icon" src="${javascriptLogo}" alt="">
-          Learn more
-        </a>
-      </li>
-    </ul>
-  </div>
-  <div id="social">
-    <svg class="icon" role="presentation" aria-hidden="true"><use href="/icons.svg#social-icon"></use></svg>
-    <h2>Connect with us</h2>
-    <p>Join the Vite community</p>
-    <ul>
-      <li><a href="https://github.com/vitejs/vite" target="_blank"><svg class="button-icon" role="presentation" aria-hidden="true"><use href="/icons.svg#github-icon"></use></svg>GitHub</a></li>
-      <li><a href="https://chat.vite.dev/" target="_blank"><svg class="button-icon" role="presentation" aria-hidden="true"><use href="/icons.svg#discord-icon"></use></svg>Discord</a></li>
-      <li><a href="https://x.com/vite_js" target="_blank"><svg class="button-icon" role="presentation" aria-hidden="true"><use href="/icons.svg#x-icon"></use></svg>X.com</a></li>
-      <li><a href="https://bsky.app/profile/vite.dev" target="_blank"><svg class="button-icon" role="presentation" aria-hidden="true"><use href="/icons.svg#bluesky-icon"></use></svg>Bluesky</a></li>
-    </ul>
-  </div>
-</section>
+// Clean Part 1 camera-pan verification inside the empty courtyard
+const PAN_SPEED = 11;
+const PAN_LIMIT = 12;
 
-<div class="ticks"></div>
-<section id="spacer"></section>
-`
+let lastTime = performance.now();
+let elapsedTime = 0;
 
-setupCounter(document.querySelector('#counter'))
+function update(dt) {
+  const inp = input.sample();
+
+  // Temporary test controls to confirm input + camera shake + posture wiring
+  if (Math.abs(inp.moveX) > 0.01 || Math.abs(inp.moveZ) > 0.01) {
+    state.camera.targetX = Math.max(
+      -PAN_LIMIT,
+      Math.min(PAN_LIMIT, state.camera.targetX + inp.moveX * PAN_SPEED * dt)
+    );
+    state.camera.targetZ = Math.max(
+      -PAN_LIMIT,
+      Math.min(PAN_LIMIT, state.camera.targetZ + inp.moveZ * PAN_SPEED * dt)
+    );
+  }
+
+  if (inp.posturePressed) {
+    const next = togglePosture(state);
+    if (statusText) statusText.textContent = `Posture: ${next}`;
+  }
+
+  if (inp.strikePressed) {
+    addCameraShake(state, 0.55);
+    if (statusText) statusText.textContent = 'Strike input OK';
+  }
+
+  if (inp.grapplePressed) {
+    addCameraShake(state, 0.35);
+    if (statusText) statusText.textContent = 'Grapple input OK';
+  }
+
+  courtyard.update(elapsedTime);
+  view.updateAtmosphere(elapsedTime, dt);
+  view.updateCamera(state.camera, dt);
+}
+
+function loop(now) {
+  const rawDt = (now - lastTime) / 1000;
+  lastTime = now;
+
+  // Clamp dt so tab-switching never explodes physics
+  const dt = Math.min(rawDt, 0.05);
+  elapsedTime += dt;
+
+  update(dt);
+  view.renderer.render(view.scene, view.camera);
+
+  requestAnimationFrame(loop);
+}
+
+requestAnimationFrame(loop);
