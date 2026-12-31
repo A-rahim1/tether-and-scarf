@@ -2,7 +2,7 @@ import { POSTURES, PHASES } from '../core/state.js';
 
 /**
  * Mobile-first tactical HUD mounted inside #hud-root.
- * Replaces the temporary Part 1–3 corner badge.
+ * Includes mute toggle for Part 5 Web Audio API SFX.
  */
 
 function injectHudStyles() {
@@ -106,6 +106,10 @@ function injectHudStyles() {
       gap: 6px;
       pointer-events: auto;
     }
+    .hud-btn-row {
+      display: flex;
+      gap: 6px;
+    }
     .hud-pill {
       display: inline-flex;
       align-items: center;
@@ -171,7 +175,7 @@ function injectHudStyles() {
   document.head.appendChild(style);
 }
 
-export function createHud({ onOpenPrep }) {
+export function createHud({ onOpenPrep, onToggleMute }) {
   injectHudStyles();
   const hudRoot = document.getElementById('hud-root');
   hudRoot.innerHTML = '';
@@ -204,7 +208,10 @@ export function createHud({ onOpenPrep }) {
       <div class="hud-right">
         <div class="hud-pill" id="hud-posture-pill">FOLLOW</div>
         <div class="hud-pill shards">SHARDS <span id="hud-shards-txt">3</span></div>
-        <button class="hud-prep-btn" id="hud-prep-btn" type="button">PREP</button>
+        <div class="hud-btn-row">
+          <button class="hud-prep-btn" id="hud-mute-btn" type="button">SFX</button>
+          <button class="hud-prep-btn" id="hud-prep-btn" type="button">PREP</button>
+        </div>
       </div>
     </div>
     <div class="hud-toast" id="hud-toast"></div>
@@ -222,11 +229,16 @@ export function createHud({ onOpenPrep }) {
   const sentinelsTxt = wrap.querySelector('#hud-sentinels-txt');
   const posturePill = wrap.querySelector('#hud-posture-pill');
   const shardsTxt = wrap.querySelector('#hud-shards-txt');
+  const muteBtn = wrap.querySelector('#hud-mute-btn');
   const prepBtn = wrap.querySelector('#hud-prep-btn');
   const toastEl = wrap.querySelector('#hud-toast');
   const touchPostureBtn = document.getElementById('btn-posture');
 
   prepBtn.addEventListener('click', () => onOpenPrep?.());
+  muteBtn.addEventListener('click', () => {
+    const isMuted = onToggleMute?.();
+    muteBtn.textContent = isMuted ? 'MUTED' : 'SFX';
+  });
 
   let toastTimer = 0;
 
