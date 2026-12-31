@@ -1,8 +1,10 @@
-import { loadSave } from './core/saveService.js';
+import { loadSave, persistSave, clearSave } from './core/saveService.js';
 import {
+  PHASES,
   createInitialState,
   togglePosture,
   resetRunState,
+  setPhase,
 } from './core/state.js';
 import { createRendererBundle } from './core/renderer.js';
 import { createInputController } from './core/input.js';
@@ -11,12 +13,13 @@ import { createPlayer } from './entities/player.js';
 import { createKeeper } from './entities/keeper.js';
 import { createEnemies } from './entities/enemies.js';
 import { createSquad } from './entities/squad.js';
+import { createHud } from './ui/hud.js';
+import { createOverlayManager } from './ui/prepScreen.js';
 
 const canvas = document.getElementById('game-canvas');
-const badgeTitle = document.querySelector('#status-badge strong');
-const statusText = document.getElementById('status-text');
+const touchRoot = document.getElementById('touch-controls');
 
-const saveData = loadSave();
+let saveData = loadSave();
 const state = createInitialState(saveData);
 const view = createRendererBundle(canvas);
 const level = loadLevel(state.districtIndex, view.scene);
@@ -26,42 +29,134 @@ const enemies = createEnemies(view.scene, level);
 const squad = createSquad(view.scene, state, level);
 const input = createInputController();
 
-if (badgeTitle) {
-  badgeTitle.textContent = `TETHER & SCARF — ${level.meta.name.toUpperCase()}`;
+const isTouchDevice =
+  'ontouchstart' in window || navigator.maxTouchPoints > 0;
+
+let lastShardsEarned = 0;
+
+function syncSave() {
+  saveData = persistSave({
+    ...saveData,
+    districtIndex: state.districtIndex,
+    supplyShards: state.supplyShards,
+    upgrades: { ...state.upgrades },
+  });
 }
 
-let lastTime = performance.now();
-let elapsedTime = 0;
-let flashMsg = '';
-let flashTimer = 0;
-
-function setFlash(msg, dur = 0.75) {
-  flashMsg = msg;
-  flashTimer = dur;
-}
-
-function restartRun() {
+function resetEntities() {
   resetRunState(state);
   player.root.position.copy(level.playerSpawn);
   player.velocity.set(0, 0, 0);
   keeper.reset();
   enemies.reset();
   squad.rebuildFromUpgrades();
-  setFlash('Run reset', 0.6);
 }
 
-window.addEventListener('keydown', (e) => {
-  if (e.code === 'KeyR' && state.run.outcome) {
-    restartRun();
-  }
+function updateTouchVisibility() {
+  if (!touchRoot) return;
+  const showTouch = isTouchDevice && state.phase === PHASES.EXECUTE;
+  touchRoot.classList.toggle('active', showTouch);
+}
+
+const hud = createHud({
+  onOpenPrep: () => {
+    setPhase(state, PHASES.PREP);
+    overlays.sync(state, level.meta);
+    updateTouchVisibility();
+  },
 });
+
+const overlays = createOverlayManager({
+  onBuyUpgrade: (id) => {
+    if (state.supplyShards < 1) return;
+    if (id === 'scout' && !state.upgrades.hasScout) {
+      state.upgrades.hasScout = true;
+      state.supplyShards -= 1;
+    } else if (id === 'engineer' && !state.upgrades.hasEngineer) {
+      state.upgrades.hasEngineer = true;
+      state.supplyShards -= 1;
+    } else if (id === 'gas') {
+      state.upgrades.gasLevel += 1;
+      state.supplyShards -= 1;
+    } else if (id === 'blade') {
+      state.upgrades.bladeLevel += 1;
+      state.supplyShards -= 1;
+    } else {
+      return;
+    }
+    squad.rebuildFromUpgrades();
+    syncSave();
+    overlays.sync(state, level.meta);
+  },
+  onDeploy: () => {
+    resetEntities();
+    setPhase(state, PHASES.EXECUTE);
+    overlays.sync(state, level.meta);
+    updateTouchVisibility();
+    hud.showToast('PROTECT THE KEEPER', 1.1);
+  },
+  onRetry: () => {
+    resetEntities();
+    setPhase(state, PHASES.EXECUTE);
+    overlays.sync(state, level.meta);
+    updateTouchVisibility();
+  },
+  onOpenPrep: () => {
+    setPhase(state, PHASES.PREP);
+    overlays.sync(state, level.meta);
+    updateTouchVisibility();
+  },
+  onResetSave: () => {
+    saveData = clearSave();
+    state.supplyShards = saveData.supplyShards;
+    state.upgrades = { ...saveData.upgrades };
+    squad.rebuildFromUpgrades();
+    overlays.sync(state, level.meta);
+  },
+});
+
+// Start on the Tactical Prep screen for the full Prep -> Execute -> Debrief loop
+setPhase(state, PHASES.PREP);
+overlays.sync(state, level.meta);
+updateTouchVisibility();
+
+let lastTime = performance.now();
+let elapsedTime = 0;
+
+function enterDebrief() {
+  if (state.run.outcome === 'victory') {
+    lastShardsEarned = level.meta.rewardShards;
+    state.supplyShards += lastShardsEarned;
+    saveData.stats.runsCompleted = (saveData.stats.runsCompleted || 0) + 1;
+  } else {
+    lastShardsEarned = 0;
+  }
+  saveData.stats.sentinelsDefeated =
+    (saveData.stats.sentinelsDefeated || 0) + state.run.sentinelsDefeated;
+  syncSave();
+
+  setPhase(state, PHASES.DEBRIEF);
+  overlays.sync(state, level.meta, lastShardsEarned);
+  updateTouchVisibility();
+}
 
 function update(dt) {
   const inp = input.sample();
 
+  // Gentle live courtyard orbit while on Prep/Debrief
+  if (state.phase !== PHASES.EXECUTE) {
+    state.camera.targetX = Math.sin(elapsedTime * 0.22) * 3.2;
+    state.camera.targetZ = Math.cos(elapsedTime * 0.22) * 2.2 - 1.5;
+    level.update(elapsedTime);
+    view.updateAtmosphere(elapsedTime, dt);
+    view.updateCamera(state.camera, dt);
+    hud.update(state, enemies.aliveCount(), dt);
+    return;
+  }
+
   if (inp.posturePressed && !state.run.outcome) {
     const next = togglePosture(state);
-    setFlash(`Keeper: ${next}`, 0.7);
+    hud.showToast(`KEEPER: ${next}`, 0.65);
   }
 
   // Brief hit-stop freeze on Momentum Crits & weak-point hits
@@ -71,67 +166,58 @@ function update(dt) {
     return;
   }
 
-  if (!state.run.outcome) {
-    state.run.elapsed += dt;
-    const weakAnchors = enemies.getWeakPointAnchors();
-    const pStatus = player.update(inp, state, elapsedTime, dt, weakAnchors);
+  const weakAnchors = enemies.getWeakPointAnchors();
+  const pStatus = player.update(inp, state, elapsedTime, dt, weakAnchors);
 
-    if (pStatus.strikeHit) {
-      const hitRes = enemies.applyPlayerStrike(
-        pStatus.strikeHit,
-        player.getPosition(),
-        state
+  if (pStatus.strikeHit) {
+    // Scale strike damage by Blade upgrade level (+20% per level past 1)
+    const bladeMult = 1 + (state.upgrades.bladeLevel - 1) * 0.2;
+    pStatus.strikeHit.damage = Math.round(pStatus.strikeHit.damage * bladeMult);
+
+    const hitRes = enemies.applyPlayerStrike(
+      pStatus.strikeHit,
+      player.getPosition(),
+      state
+    );
+    if (hitRes.killed) {
+      hud.showToast('SENTINEL DOWN!', 0.9);
+    } else if (hitRes.hit && hitRes.isWeak) {
+      hud.showToast(
+        pStatus.strikeHit.isCrit ? 'WEAK-POINT CRIT!' : 'WEAK POINT!',
+        0.75
       );
-      if (hitRes.killed) {
-        setFlash('SENTINEL DOWN!', 0.9);
-      } else if (hitRes.hit && hitRes.isWeak) {
-        setFlash(pStatus.strikeHit.isCrit ? 'WEAK-POINT CRIT!' : 'WEAK POINT!', 0.75);
-      } else if (hitRes.hit) {
-        setFlash('ARMORED — FLANK REAR!', 0.65);
-      }
+    } else if (hitRes.hit) {
+      hud.showToast('ARMORED — FLANK REAR!', 0.65);
     }
+  }
 
-    const squadBonus = squad.update(
-      player.getPosition(),
-      keeper.getPosition(),
-      enemies,
-      state,
-      elapsedTime,
-      dt
-    );
+  const squadBonus = squad.update(
+    player.getPosition(),
+    keeper.getPosition(),
+    enemies,
+    state,
+    elapsedTime,
+    dt
+  );
 
-    keeper.update(player.getPosition(), state, elapsedTime, dt, squadBonus);
-    enemies.update(
-      player.getPosition(),
-      keeper,
-      squadBonus.aggroTargets,
-      state,
-      elapsedTime,
-      dt
-    );
+  keeper.update(player.getPosition(), state, elapsedTime, dt, squadBonus);
+  enemies.update(
+    player.getPosition(),
+    keeper,
+    squadBonus.aggroTargets,
+    state,
+    elapsedTime,
+    dt
+  );
+
+  if (state.run.outcome) {
+    enterDebrief();
   }
 
   level.update(elapsedTime);
   view.updateAtmosphere(elapsedTime, dt);
   view.updateCamera(state.camera, dt);
-
-  flashTimer = Math.max(0, flashTimer - dt);
-
-  if (statusText) {
-    const gasPct = Math.round((state.run.gas / state.run.maxGas) * 100);
-    const gatePct = Math.round(state.run.gateProgress * 100);
-    const alive = enemies.aliveCount();
-
-    if (state.run.outcome === 'victory') {
-      statusText.textContent = 'GATE UNLOCKED — VICTORY! (Press R to replay)';
-    } else if (state.run.outcome === 'defeat') {
-      statusText.textContent = 'DEFEATED — Press R to retry';
-    } else if (flashTimer > 0) {
-      statusText.textContent = flashMsg;
-    } else {
-      statusText.textContent = `HP ${state.run.playerHp} · Keeper ${state.run.keeperHp} · Gas ${gasPct}% · Gate ${gatePct}% · Sentinels ${alive}`;
-    }
-  }
+  hud.update(state, enemies.aliveCount(), dt);
 }
 
 function loop(now) {

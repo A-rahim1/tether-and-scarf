@@ -1,0 +1,277 @@
+import { POSTURES, PHASES } from '../core/state.js';
+
+/**
+ * Mobile-first tactical HUD mounted inside #hud-root.
+ * Replaces the temporary Part 1–3 corner badge.
+ */
+
+function injectHudStyles() {
+  if (document.getElementById('hud-styles')) return;
+  const style = document.createElement('style');
+  style.id = 'hud-styles';
+  style.textContent = `
+    .hud-wrap {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      padding:
+        max(10px, env(safe-area-inset-top))
+        max(12px, env(safe-area-inset-right))
+        0
+        max(12px, env(safe-area-inset-left));
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: opacity 180ms ease;
+    }
+    .hud-wrap.hidden {
+      opacity: 0;
+      visibility: hidden;
+    }
+    .hud-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: nowrap;
+    }
+    .hud-card {
+      background: rgba(12, 19, 31, 0.72);
+      border: 1px solid rgba(147, 164, 189, 0.22);
+      border-radius: 11px;
+      padding: 8px 10px;
+      backdrop-filter: blur(6px);
+      min-width: 142px;
+      max-width: 210px;
+    }
+    .hud-meter {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      margin-bottom: 6px;
+    }
+    .hud-meter:last-child {
+      margin-bottom: 0;
+    }
+    .hud-meter-label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 10px;
+      letter-spacing: 0.08em;
+      font-weight: 700;
+      color: #a9b8cf;
+      text-transform: uppercase;
+    }
+    .hud-bar {
+      width: 100%;
+      height: 6px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.1);
+      overflow: hidden;
+    }
+    .hud-bar-fill {
+      height: 100%;
+      width: 100%;
+      border-radius: 99px;
+      transition: width 100ms linear;
+    }
+    .fill-hp { background: linear-gradient(90deg, #e03a4c, #ff6b7a); }
+    .fill-keeper { background: linear-gradient(90deg, #3ea6d6, #4de2f7); }
+    .fill-gas { background: linear-gradient(90deg, #ff9c42, #ffd07a); }
+    .fill-gate { background: linear-gradient(90deg, #4de2f7, #8af2ff); }
+
+    .hud-center {
+      flex: 1;
+      max-width: 240px;
+      min-width: 110px;
+      text-align: center;
+    }
+    .hud-gate-title {
+      font-size: 10px;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: #cbd7e8;
+      margin-bottom: 4px;
+      font-weight: 700;
+    }
+    .hud-sub {
+      margin-top: 4px;
+      font-size: 10px;
+      color: #93a4bd;
+    }
+    .hud-right {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 6px;
+      pointer-events: auto;
+    }
+    .hud-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      background: rgba(12, 19, 31, 0.78);
+      border: 1px solid rgba(77, 226, 247, 0.45);
+      color: #4de2f7;
+    }
+    .hud-pill.hold {
+      border-color: rgba(255, 156, 66, 0.65);
+      color: #ff9c42;
+    }
+    .hud-pill.shards {
+      border-color: rgba(255, 208, 122, 0.45);
+      color: #ffd07a;
+    }
+    .hud-prep-btn {
+      pointer-events: auto;
+      cursor: pointer;
+      border: 1px solid rgba(232, 238, 247, 0.24);
+      background: rgba(12, 19, 31, 0.72);
+      color: #cbd7e8;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      padding: 5px 10px;
+      border-radius: 8px;
+    }
+    .hud-prep-btn:hover {
+      border-color: #4de2f7;
+      color: #fff;
+    }
+    .hud-toast {
+      align-self: center;
+      margin-top: 6px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(224, 58, 76, 0.88);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+      opacity: 0;
+      transform: translateY(-6px);
+      transition: opacity 150ms ease, transform 150ms ease;
+    }
+    .hud-toast.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+    @media (max-width: 520px) {
+      .hud-card { min-width: 112px; padding: 6px 8px; }
+      .hud-center { display: none; }
+    }
+  `;
+  document.head.appendChild(style);
+}
+
+export function createHud({ onOpenPrep }) {
+  injectHudStyles();
+  const hudRoot = document.getElementById('hud-root');
+  hudRoot.innerHTML = '';
+
+  const wrap = document.createElement('div');
+  wrap.className = 'hud-wrap hidden';
+  wrap.innerHTML = `
+    <div class="hud-top">
+      <div class="hud-card">
+        <div class="hud-meter">
+          <div class="hud-meter-label"><span>Vanguard</span><span id="hud-hp-txt">100</span></div>
+          <div class="hud-bar"><div class="hud-bar-fill fill-hp" id="hud-hp-bar"></div></div>
+        </div>
+        <div class="hud-meter">
+          <div class="hud-meter-label"><span>Keeper</span><span id="hud-keeper-txt">100</span></div>
+          <div class="hud-bar"><div class="hud-bar-fill fill-keeper" id="hud-keeper-bar"></div></div>
+        </div>
+        <div class="hud-meter">
+          <div class="hud-meter-label"><span>Gas</span><span id="hud-gas-txt">100%</span></div>
+          <div class="hud-bar"><div class="hud-bar-fill fill-gas" id="hud-gas-bar"></div></div>
+        </div>
+      </div>
+
+      <div class="hud-card hud-center">
+        <div class="hud-gate-title">GATE UNLOCK · <span id="hud-gate-txt">0%</span></div>
+        <div class="hud-bar"><div class="hud-bar-fill fill-gate" id="hud-gate-bar"></div></div>
+        <div class="hud-sub" id="hud-sentinels-txt">Sentinels: 2</div>
+      </div>
+
+      <div class="hud-right">
+        <div class="hud-pill" id="hud-posture-pill">FOLLOW</div>
+        <div class="hud-pill shards">SHARDS <span id="hud-shards-txt">3</span></div>
+        <button class="hud-prep-btn" id="hud-prep-btn" type="button">PREP</button>
+      </div>
+    </div>
+    <div class="hud-toast" id="hud-toast"></div>
+  `;
+  hudRoot.appendChild(wrap);
+
+  const hpTxt = wrap.querySelector('#hud-hp-txt');
+  const hpBar = wrap.querySelector('#hud-hp-bar');
+  const keeperTxt = wrap.querySelector('#hud-keeper-txt');
+  const keeperBar = wrap.querySelector('#hud-keeper-bar');
+  const gasTxt = wrap.querySelector('#hud-gas-txt');
+  const gasBar = wrap.querySelector('#hud-gas-bar');
+  const gateTxt = wrap.querySelector('#hud-gate-txt');
+  const gateBar = wrap.querySelector('#hud-gate-bar');
+  const sentinelsTxt = wrap.querySelector('#hud-sentinels-txt');
+  const posturePill = wrap.querySelector('#hud-posture-pill');
+  const shardsTxt = wrap.querySelector('#hud-shards-txt');
+  const prepBtn = wrap.querySelector('#hud-prep-btn');
+  const toastEl = wrap.querySelector('#hud-toast');
+  const touchPostureBtn = document.getElementById('btn-posture');
+
+  prepBtn.addEventListener('click', () => onOpenPrep?.());
+
+  let toastTimer = 0;
+
+  function showToast(message, duration = 0.85) {
+    toastEl.textContent = message;
+    toastEl.classList.add('visible');
+    toastTimer = duration;
+  }
+
+  function update(state, aliveSentinels, dt) {
+    const visible = state.phase === PHASES.EXECUTE;
+    wrap.classList.toggle('hidden', !visible);
+    if (!visible) return;
+
+    const hpPct = Math.max(0, (state.run.playerHp / state.run.maxPlayerHp) * 100);
+    const kpPct = Math.max(0, (state.run.keeperHp / state.run.maxKeeperHp) * 100);
+    const gasPct = Math.max(0, (state.run.gas / state.run.maxGas) * 100);
+    const gatePct = Math.round(state.run.gateProgress * 100);
+
+    hpTxt.textContent = Math.round(state.run.playerHp);
+    hpBar.style.width = `${hpPct}%`;
+    keeperTxt.textContent = Math.round(state.run.keeperHp);
+    keeperBar.style.width = `${kpPct}%`;
+    gasTxt.textContent = `${Math.round(gasPct)}%`;
+    gasBar.style.width = `${gasPct}%`;
+
+    gateTxt.textContent = `${gatePct}%`;
+    gateBar.style.width = `${gatePct}%`;
+    sentinelsTxt.textContent = `Sentinels: ${aliveSentinels}`;
+    shardsTxt.textContent = state.supplyShards;
+
+    const isHold = state.run.posture === POSTURES.HOLD;
+    posturePill.textContent = state.run.posture;
+    posturePill.classList.toggle('hold', isHold);
+    if (touchPostureBtn) {
+      touchPostureBtn.textContent = isHold ? 'GO (FOLLOW)' : 'HOLD';
+    }
+
+    if (toastTimer > 0) {
+      toastTimer -= dt;
+      if (toastTimer <= 0) {
+        toastEl.classList.remove('visible');
+      }
+    }
+  }
+
+  return { update, showToast };
+}
