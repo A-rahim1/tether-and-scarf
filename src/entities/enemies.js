@@ -1,0 +1,395 @@
+import * as THREE from 'three';
+import { addCameraShake } from '../core/state.js';
+import { PALETTE } from '../core/renderer.js';
+
+/**
+ * Towering armored Stone Sentinels (subtle AoT energy).
+ * - Glowing rear weak point acts as a grapple target AND takes 2x damage.
+ * - Attacks telegraph with an expanding red floor ring before slamming.
+ */
+
+const SENTINEL_SPAWNS = [
+  { x: -5.4, z: -6.8, maxHp: 110, speed: 2.35 },
+  { x: 5.8, z: -4.2, maxHp: 110, speed: 2.15 },
+];
+
+export function createEnemies(scene, level) {
+  const sentinels = [];
+
+  const armorMatBase = new THREE.MeshStandardMaterial({
+    color: 0x455061,
+    roughness: 0.85,
+    metalness: 0.12,
+    flatShading: true,
+  });
+  const coreMatBase = new THREE.MeshStandardMaterial({
+    color: 0x262c36,
+    roughness: 0.9,
+    flatShading: true,
+  });
+  const weakMatBase = new THREE.MeshStandardMaterial({
+    color: 0xff5a36,
+    emissive: 0xff3b1f,
+    emissiveIntensity: 1.9,
+    roughness: 0.2,
+    flatShading: true,
+  });
+
+  function spawnOne(cfg, index) {
+    const root = new THREE.Group();
+    root.position.set(cfg.x, 0, cfg.z);
+    scene.add(root);
+
+    const armorMat = armorMatBase.clone();
+    const weakMat = weakMatBase.clone();
+
+    // Towering low-poly Stone Sentinel proportions
+    const legs = new THREE.Mesh(
+      new THREE.BoxGeometry(1.55, 1.8, 1.15),
+      coreMatBase
+    );
+    legs.position.y = 0.9;
+    legs.castShadow = true;
+    root.add(legs);
+
+    const torso = new THREE.Mesh(
+      new THREE.BoxGeometry(2.15, 2.2, 1.45),
+      armorMat
+    );
+    torso.position.y = 2.75;
+    torso.castShadow = true;
+    root.add(torso);
+
+    const shoulders = new THREE.Mesh(
+      new THREE.BoxGeometry(2.85, 0.72, 1.25),
+      armorMat
+    );
+    shoulders.position.y = 3.55;
+    shoulders.castShadow = true;
+    root.add(shoulders);
+
+    const head = new THREE.Mesh(
+      new THREE.BoxGeometry(0.95, 0.9, 0.9),
+      coreMatBase
+    );
+    head.position.set(0, 4.18, 0.12);
+    head.castShadow = true;
+    root.add(head);
+
+    // Subtle glowing amber eyes (front indicator)
+    const eyeMat = new THREE.MeshBasicMaterial({ color: PALETTE.flameAmber });
+    const leftEye = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.1, 0.1), eyeMat);
+    leftEye.position.set(-0.22, 4.22, 0.56);
+    root.add(leftEye);
+    const rightEye = leftEye.clone();
+    rightEye.position.x = 0.22;
+    root.add(rightEye);
+
+    // Glowing rear weak point (nape/back crystal)
+    const weakPoint = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.56, 0),
+      weakMat
+    );
+    weakPoint.position.set(0, 3.65, -0.92);
+    root.add(weakPoint);
+
+    // Red floor telegraph ring for slam attacks
+    const telegraphMat = new THREE.MeshBasicMaterial({
+      color: PALETTE.crimson,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0,
+    });
+    const telegraphRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.4, 3.1, 24),
+      telegraphMat
+    );
+    telegraphRing.rotation.x = -Math.PI / 2;
+    telegraphRing.position.y = 0.11;
+    root.add(telegraphRing);
+
+    // Diegetic overhead HP bar
+    const hpBg = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.1, 0.2),
+      new THREE.MeshBasicMaterial({ color: 0x0f1724, side: THREE.DoubleSide })
+    );
+    hpBg.position.y = 5.15;
+    root.add(hpBg);
+
+    const hpFillMat = new THREE.MeshBasicMaterial({
+      color: PALETTE.crimson,
+      side: THREE.DoubleSide,
+    });
+    const hpFill = new THREE.Mesh(new THREE.PlaneGeometry(1.96, 0.12), hpFillMat);
+    hpFill.position.set(0, 5.15, 0.02);
+    root.add(hpFill);
+
+    return {
+      id: `sentinel_${index}`,
+      root,
+      armorMat,
+      weakMat,
+      weakPoint,
+      telegraphRing,
+      telegraphMat,
+      hpBg,
+      hpFill,
+      hp: cfg.maxHp,
+      maxHp: cfg.maxHp,
+      speed: cfg.speed,
+      alive: true,
+      aiState: 'chase', // 'chase' | 'windup' | 'recover' | 'dying'
+      timer: 0,
+      hitFlash: 0,
+      knockVel: new THREE.Vector3(),
+      yaw: 0,
+      weakWorldPos: new THREE.Vector3(),
+    };
+  }
+
+  function spawnAll() {
+    for (let i = 0; i < SENTINEL_SPAWNS.length; i++) {
+      sentinels.push(spawnOne(SENTINEL_SPAWNS[i], i));
+    }
+  }
+  spawnAll();
+
+  function getWeakPointAnchors() {
+    const anchors = [];
+    for (const s of sentinels) {
+      if (!s.alive || s.aiState === 'dying') continue;
+      s.weakPoint.getWorldPosition(s.weakWorldPos);
+      anchors.push({
+        id: `${s.id}_weak`,
+        type: 'weakpoint',
+        position: s.weakWorldPos.clone(),
+        sentinel: s,
+      });
+    }
+    return anchors;
+  }
+
+  function applyPlayerStrike(strikeHit, playerPos, state) {
+    if (!strikeHit || !strikeHit.active) return { hit: false, isWeak: false, killed: false };
+
+    let anyHit = false;
+    let hitWeak = false;
+    let killed = false;
+
+    for (const s of sentinels) {
+      if (!s.alive || s.aiState === 'dying') continue;
+
+      const dist = Math.hypot(
+        strikeHit.position.x - s.root.position.x,
+        strikeHit.position.z - s.root.position.z
+      );
+      if (dist > strikeHit.radius + 1.15) continue;
+
+      // Check if attack came from behind the Sentinel (weak point hit!)
+      const toPlayerX = playerPos.x - s.root.position.x;
+      const toPlayerZ = playerPos.z - s.root.position.z;
+      const fwdX = Math.sin(s.yaw);
+      const fwdZ = Math.cos(s.yaw);
+      const len = Math.max(0.001, Math.hypot(toPlayerX, toPlayerZ));
+      const dot = (toPlayerX * fwdX + toPlayerZ * fwdZ) / len;
+
+      const isBehind = dot < -0.15 || playerPos.y > 1.3;
+      const mult = isBehind ? 2.1 : 0.5;
+      const finalDamage = Math.round(strikeHit.damage * mult);
+
+      s.hp = Math.max(0, s.hp - finalDamage);
+      s.hitFlash = 0.22;
+      anyHit = true;
+      if (isBehind) hitWeak = true;
+
+      // Push Sentinel away slightly on Momentum Crit or rear hit
+      const push = isBehind ? 5.2 : 2.1;
+      s.knockVel.set((-toPlayerX / len) * push, 0, (-toPlayerZ / len) * push);
+
+      // Interrupt windup on heavy weak-point Momentum Crit
+      if (strikeHit.isCrit && isBehind && s.aiState === 'windup') {
+        s.aiState = 'recover';
+        s.timer = 1.0;
+        s.telegraphMat.opacity = 0;
+      }
+
+      const ratio = Math.max(0.001, s.hp / s.maxHp);
+      s.hpFill.scale.x = ratio;
+      s.hpFill.position.x = -(1 - ratio) * 0.98;
+
+      if (s.hp <= 0) {
+        s.aiState = 'dying';
+        s.timer = 0.7;
+        s.telegraphMat.opacity = 0;
+        s.hpBg.visible = false;
+        s.hpFill.visible = false;
+        state.run.sentinelsDefeated += 1;
+        killed = true;
+      }
+
+      if (isBehind || strikeHit.isCrit) {
+        state.hitStop = Math.max(state.hitStop, 0.05);
+        addCameraShake(state, 0.6);
+      }
+    }
+
+    return { hit: anyHit, isWeak: hitWeak, killed };
+  }
+
+  function update(playerPos, keeper, squadTargets, state, time, dt) {
+    for (const s of sentinels) {
+      if (!s.alive) continue;
+
+      // Keep HP bar facing camera roughly
+      s.hpBg.rotation.set(0, 0, 0);
+      s.hpFill.rotation.set(0, 0, 0);
+      s.weakPoint.rotation.y = time * 3.5;
+
+      if (s.aiState === 'dying') {
+        s.timer -= dt;
+        s.root.rotation.x += dt * 1.9;
+        s.root.position.y -= dt * 1.6;
+        if (s.timer <= 0) {
+          s.alive = false;
+          s.root.visible = false;
+        }
+        continue;
+      }
+
+      // Flash feedback
+      if (s.hitFlash > 0) {
+        s.hitFlash -= dt;
+        s.armorMat.color.setHex(0xffffff);
+        s.weakMat.emissiveIntensity = 4.0;
+      } else {
+        s.armorMat.color.setHex(0x455061);
+        s.weakMat.emissiveIntensity = s.aiState === 'recover' ? 3.2 : 1.9;
+      }
+
+      // Decay knockback
+      s.root.position.addScaledVector(s.knockVel, dt);
+      s.knockVel.multiplyScalar(Math.exp(-8 * dt));
+
+      // Pick nearest priority target (Keeper while channeling draws threat)
+      let targetPos = playerPos;
+      let targetKind = 'player';
+      let bestDist = Math.hypot(
+        playerPos.x - s.root.position.x,
+        playerPos.z - s.root.position.z
+      );
+
+      const keeperDist = Math.hypot(
+        keeper.getPosition().x - s.root.position.x,
+        keeper.getPosition().z - s.root.position.z
+      );
+      if (keeper.isChanneling() && keeperDist < bestDist + 2.5) {
+        targetPos = keeper.getPosition();
+        targetKind = 'keeper';
+        bestDist = keeperDist;
+      }
+
+      for (const ally of squadTargets) {
+        const d = Math.hypot(ally.x - s.root.position.x, ally.z - s.root.position.z);
+        if (d < bestDist - 0.8) {
+          targetPos = ally;
+          targetKind = 'squad';
+          bestDist = d;
+        }
+      }
+
+      if (s.aiState === 'chase') {
+        s.telegraphMat.opacity = 0;
+        const dx = targetPos.x - s.root.position.x;
+        const dz = targetPos.z - s.root.position.z;
+        const targetYaw = Math.atan2(dx, dz);
+        let diff = targetYaw - s.yaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        s.yaw += diff * (1 - Math.exp(-3.4 * dt));
+        s.root.rotation.y = s.yaw;
+
+        if (bestDist > 2.9) {
+          s.root.position.x += Math.sin(s.yaw) * s.speed * dt;
+          s.root.position.z += Math.cos(s.yaw) * s.speed * dt;
+        } else {
+          s.aiState = 'windup';
+          s.timer = 1.05;
+        }
+      } else if (s.aiState === 'windup') {
+        s.timer -= dt;
+        const pct = 1 - Math.max(0, s.timer / 1.05);
+        s.telegraphMat.opacity = 0.28 + pct * 0.55;
+        s.telegraphRing.scale.setScalar(0.45 + pct * 0.72);
+
+        if (s.timer <= 0) {
+          // Slam impact!
+          s.telegraphMat.opacity = 0;
+          addCameraShake(state, 0.48);
+
+          const slamRadius = 3.3;
+          const pDist = Math.hypot(
+            playerPos.x - s.root.position.x,
+            playerPos.z - s.root.position.z
+          );
+          if (pDist < slamRadius && playerPos.y < 1.2 && !state.run.outcome) {
+            state.run.playerHp = Math.max(0, state.run.playerHp - 18);
+            if (state.run.playerHp <= 0) state.run.outcome = 'defeat';
+          }
+
+          const kDist = Math.hypot(
+            keeper.getPosition().x - s.root.position.x,
+            keeper.getPosition().z - s.root.position.z
+          );
+          if (kDist < slamRadius) {
+            keeper.applyDamage(20, state);
+          }
+
+          s.aiState = 'recover';
+          s.timer = 1.25;
+        }
+      } else if (s.aiState === 'recover') {
+        s.timer -= dt;
+        if (s.timer <= 0) {
+          s.aiState = 'chase';
+        }
+      }
+
+      // Clamp to courtyard bounds
+      s.root.position.x = Math.max(
+        level.bounds.minX + 0.8,
+        Math.min(level.bounds.maxX - 0.8, s.root.position.x)
+      );
+      s.root.position.z = Math.max(
+        level.bounds.minZ + 0.8,
+        Math.min(level.bounds.maxZ - 0.8, s.root.position.z)
+      );
+    }
+  }
+
+  function aliveCount() {
+    let n = 0;
+    for (const s of sentinels) if (s.alive && s.aiState !== 'dying') n++;
+    return n;
+  }
+
+  function reset() {
+    for (const s of sentinels) scene.remove(s.root);
+    sentinels.length = 0;
+    spawnAll();
+  }
+
+  function dispose() {
+    for (const s of sentinels) scene.remove(s.root);
+    sentinels.length = 0;
+  }
+
+  return {
+    sentinels,
+    getWeakPointAnchors,
+    applyPlayerStrike,
+    update,
+    aliveCount,
+    reset,
+    dispose,
+  };
+}
