@@ -18,6 +18,9 @@ let atmosphereTime = 0;
 
 const session = createSession({
   ...selectSession(search),
+  loadPlayerModel: search.get('rework') === '2'
+    ? () => import('./assets/modelCache.js').then(({ loadVanguard }) => loadVanguard())
+    : undefined,
   root: document.getElementById('overlay-root'),
   touchRoot: document.getElementById('touch-controls'),
   lighting: search.get('lighting'),

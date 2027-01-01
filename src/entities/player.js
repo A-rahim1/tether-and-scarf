@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { createTargeting } from '../core/targeting.js';
 import { PALETTE } from '../core/renderer.js';
-import { createCharacterModel, createContactShadow, disposeMeshes } from './characterModels.js';
+import { createCharacterModel, disposeMeshes } from './characterModels.js';
+import { createContactShadow } from './contactShadow.js';
 import {
   assistStrike, createCombat, MOMENTUM_WINDOW, STRIKE_HALF_ARC, STRIKE_HEIGHT, STRIKE_REACH,
 } from './combat.js';
@@ -21,18 +22,17 @@ const GRAPPLE_GAS_COST = 18;
 const GAS_REGEN_PER_SEC = 11;
 const RELEASE_SPEED = 14;
 
-export function createPlayer(scene, level) {
+export function createPlayer(scene, level, model = createCharacterModel('vanguard')) {
   const root = new THREE.Group();
   root.position.copy(level.playerSpawn);
   scene.add(root);
 
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
-  const model = createCharacterModel('vanguard');
   bodyGroup.add(model.root);
   bodyGroup.rotation.y = Math.PI;
-  const scarf = createScarf(scene, model.collar);
   const contact = createContactShadow(scene, 1.72, 1.46);
+  const scarf = createScarf(scene, model.collar);
 
   // Glowing tether line during active grapple
   const tetherGeo = new THREE.BufferGeometry().setFromPoints([
@@ -89,6 +89,7 @@ export function createPlayer(scene, level) {
   const strikeOrigin = new THREE.Vector3();
   let lastReleasedId = null;
   let lockedAnchor = null;
+  let previousHp = null;
 
   const tmpDir = new THREE.Vector3();
   const tmpTarget = new THREE.Vector3();
@@ -279,8 +280,12 @@ export function createPlayer(scene, level) {
     bodyGroup.rotation.y = facingYaw;
     contact.position.set(pos.x, ground + 0.018, pos.z);
     contact.material.uniforms.strength.value = 0.52 / (1 + (pos.y - ground) * 0.8);
+    const hit = state.run.playerHp < (previousHp ?? state.run.maxPlayerHp);
+    previousHp = state.run.playerHp;
     model.pose(time, dt, hSpeed, {
       airborne: pos.y > ground + 0.02,
+      rising: velocity.y > 0.5,
+      hurt: hit,
       tethered: Boolean(activeAnchor),
       strike: swing ? Math.sin(Math.PI * swing.age / swing.recovery) : 0,
       strikeStep: swing?.step,
@@ -326,17 +331,20 @@ export function createPlayer(scene, level) {
     grappleTimer = 0;
     critTimer = 0;
     combat.reset();
+    previousHp = null;
     lastReleasedId = null;
     tetherLine.visible = false;
     lockRing.visible = false;
     slashMesh.visible = false;
     model.reset();
-    contact.position.set(root.position.x, 0.018, root.position.z);
+    const floor = groundAt(root.position.x, root.position.z);
+    contact.position.set(root.position.x, floor + 0.018, root.position.z);
     contact.material.uniforms.strength.value = 0.52;
-    scarf.reset();
+    scarf.reset(floor);
   }
 
   function dispose() {
+    model.dispose?.();
     scene.remove(root);
     scene.remove(tetherLine);
     scene.remove(lockRing);

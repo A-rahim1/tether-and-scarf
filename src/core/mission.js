@@ -15,14 +15,14 @@ export function createMissionOwner(scene, state, campaign = legacyMission) {
     current = null;
   }
 
-  function start(checkpoint) {
+  function start(checkpoint, playerModel) {
     if (!checkpoint) return null;
     dispose();
     state.upgrades = checkpoint.upgrades;
     resetRunState(state);
     const level = campaign.loadLevel(checkpoint.chapter, scene);
     const navigation = createNavigation(level);
-    const player = createPlayer(scene, level);
+    const player = createPlayer(scene, level, playerModel);
     const keeper = createKeeper(scene, level, navigation);
     const enemies = createEnemies(scene, level, navigation);
     const squad = createSquad(scene, state, level, navigation);

@@ -331,10 +331,23 @@ export function createOverlayManager(root, i18n, handlers, notice) {
     });
   }
 
+  function renderLoading(failed) {
+    panel(`
+      <h1 class="ts-title" role="status">${t(failed ? 'vanguardLoadFailed' : 'vanguardLoading')}</h1>
+      <div class="ts-actions">
+        <button class="ts-btn-secondary" data-load-prep>${t('returnPrep')}</button>
+        ${failed ? `<button class="ts-btn-primary" data-load-retry>${t('retry')}</button>` : ''}
+      </div>`);
+    bind('[data-load-prep]', handlers.prep);
+    bind('[data-load-retry]', handlers.retryLoad);
+    root.querySelector(failed ? '[data-load-retry]' : '[data-load-prep]').focus();
+  }
+
   return {
-    sync(state, save, chapter, reward, failedWrite) {
+    sync(state, save, chapter, reward, failedWrite, failedLoad) {
       if (state.phase === PHASES.LANGUAGE) chooseLanguage();
       else if (state.phase === PHASES.PREP) renderPrep(save, chapter);
+      else if (state.phase === PHASES.LOADING) renderLoading(failedLoad);
       else if (state.phase === PHASES.DEBRIEF) renderDebrief(state, save, chapter, reward, failedWrite);
       else root.replaceChildren();
     },
