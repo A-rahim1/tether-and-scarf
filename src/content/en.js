@@ -48,7 +48,7 @@ export default {
   "keeperFell": "The Keeper fell during the mission.",
   "vanguardFell": "The Vanguard fell during the mission.",
   "time": "Time",
-  "defeated": "Enemies down",
+  "defeated": "Sentinels down",
   "reward": "Shards earned",
   "retry": "Retry",
   "nextChapter": "Prepare next chapter",
