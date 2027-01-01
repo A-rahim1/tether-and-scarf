@@ -49,7 +49,7 @@ export function createMissionOwner(scene, state, campaign = legacyMission, isRew
   }
 
   function applyChoice(mission, choice) {
-    if (!mission || mission !== current) return;
+    if (!mission || mission !== current || mission.level.district) return;
     mission.choice = choice;
     campaign.applyChoice(mission, choice, state);
   }

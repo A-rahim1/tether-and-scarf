@@ -18,11 +18,16 @@ export function createInputController({
   now = () => performance.now(),
 } = {}) {
   const keys = new Set();
-  const queues = { grapple: [], strike: [], posture: [], placement: [] };
+  const queues = { grapple: [], strike: [], posture: [], placement: [], dodge: [] };
   const bindings = new AbortController();
   const joyZone = doc.getElementById('joystick-zone');
   const joyKnob = doc.getElementById('joystick-knob');
+  const lookZone = doc.getElementById('game-canvas');
   let enabled = true;
+  let chase = false;
+  let look = null;
+  let lookX = 0;
+  let lookY = 0;
   let joystick = null;
   let joyX = 0;
   let joyZ = 0;
@@ -33,12 +38,13 @@ export function createInputController({
   }
 
   function enqueue(action) {
-    queues[action].push({ timestamp: now(), aim: action === 'grapple' || action === 'strike' ? readMovement() : null });
+    queues[action].push({ timestamp: now(), aim: ['grapple', 'strike', 'dodge'].includes(action) ? readMovement() : null });
   }
 
   listen(keyboard, 'keydown', (event) => {
     const { code, repeat, target } = event;
-    const action = ACTIONS[code];
+    if (chase && code === 'KeyR') return;
+    const action = chase && code === 'KeyQ' ? 'dodge' : ACTIONS[code];
     if (!enabled || event.defaultPrevented || (!action && !MOVEMENT.has(code))) return;
     if (target?.closest?.('input, select, textarea, [contenteditable]') ||
         (code === 'Space' && target?.closest?.('button'))) return;
@@ -49,6 +55,8 @@ export function createInputController({
   });
   listen(keyboard, 'keyup', (event) => keys.delete(event.code));
   listen(keyboard, 'blur', clear);
+  listen(keyboard, 'resize', clear);
+  listen(keyboard, 'orientationchange', clear);
   listen(doc, 'visibilitychange', () => { if (doc.hidden) clear(); });
 
   function positionKnob(x, y) {
@@ -93,6 +101,31 @@ export function createInputController({
     });
   }
 
+  function releaseLook() {
+    const id = look?.id;
+    look = null;
+    if (lookZone?.hasPointerCapture?.(id)) lookZone.releasePointerCapture(id);
+  }
+  listen(lookZone, 'pointerdown', (event) => {
+    if (!enabled || !chase || look || event.button !== 0) return;
+    look = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    lookZone.setPointerCapture?.(event.pointerId);
+  });
+  listen(lookZone, 'pointermove', (event) => {
+    if (event.pointerId !== look?.id) return;
+    lookX += event.clientX - look.x;
+    lookY += event.clientY - look.y;
+    look.x = event.clientX;
+    look.y = event.clientY;
+  });
+  for (const type of releaseEvents) {
+    listen(lookZone, type, (event) => {
+      if (event.pointerId !== look?.id) return;
+      if (type === 'pointercancel') lookX = lookY = 0;
+      releaseLook();
+    });
+  }
+
   for (const action of Object.keys(queues)) {
     const button = doc.getElementById(`btn-${action}`);
     if (!button) continue;
@@ -125,6 +158,8 @@ export function createInputController({
 
   function clear() {
     keys.clear();
+    lookX = lookY = 0;
+    releaseLook();
     for (const queue of Object.values(queues)) queue.length = 0;
     resetJoystick();
     for (const release of touchButtons) release();
@@ -158,7 +193,11 @@ export function createInputController({
 
     const grapple = take('grapple');
     const strike = take('strike');
+    const dodge = take('dodge');
+    const delta = chase ? { lookX, lookY, dodgePressed: Boolean(dodge), dodgeAim: dodge?.aim } : null;
+    lookX = lookY = 0;
     return {
+      ...delta,
       ...movement,
       grapplePressed: Boolean(grapple),
       grappleAim: grapple?.aim,
@@ -173,6 +212,10 @@ export function createInputController({
     sample,
     clear,
     setEnabled,
+    setChase(next) {
+      if (chase !== next) clear();
+      chase = next;
+    },
     dispose() {
       bindings.abort();
       clear();

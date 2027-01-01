@@ -27,7 +27,7 @@ export function createSession({
   let save = playableSave(sessionSave);
   let sessionNotice = loaded.error === 'saveBlocked' ? 'saveSession' : loaded.error;
   let saveError;
-  let selected = save.checkpoint;
+  let selected = isRework ? 1 : save.checkpoint;
   let reward = 0;
   let pendingOutcome = null;
   const i18n = createI18n(save.language);
@@ -97,7 +97,8 @@ export function createSession({
 
   function showPhase(phase) {
     input.clear();
-    simulation.clearPlacement();
+    simulation.clearTransient();
+    view.chase.clearPendingLook();
     setPhase(state, phase);
     input.setEnabled(phase === PHASES.EXECUTE);
     if (phase === PHASES.EXECUTE) document.activeElement?.blur();
@@ -157,22 +158,25 @@ export function createSession({
     const mission = owner.start(checkpoint, model);
     dialogue.reset();
     hud.reset();
+    const isPier = Boolean(mission.level.district);
+    input.setChase(isPier);
+    hud.setChase(isPier);
     fx.reset();
     reward = 0;
     pendingOutcome = null;
     const { level } = mission;
-    const isPier = Boolean(level.district);
-    const deployment = isPier ? { treatment: 'dusk' } :
+    const deployment = isPier ? { treatment: 'quay' } :
       campaign.prepareDeployment(mission, state, save.decisions, withOpening);
     if (isPier) withOpening = false;
     view.setTreatment(lighting ?? deployment.treatment);
     state.camera.targetX = level.playerSpawn.x;
     state.camera.targetZ = level.playerSpawn.z;
-    view.resetCamera(state.camera);
+    if (isPier) view.resetChase(mission.player, level);
+    else view.resetCamera(state.camera);
 
     function startPlay() {
       showPhase(PHASES.EXECUTE);
-      hud.showHint(isPier ? 'pierControls' : isTouch ? 'touchControls' : 'desktopControls');
+      hud.showHint(isPier ? (isTouch ? 'pierTouch' : 'pierDesktop') : isTouch ? 'touchControls' : 'desktopControls');
     }
     function afterOpening() {
       if (deployment.chooseBeforePlay) choose(mission, startPlay);
@@ -184,7 +188,7 @@ export function createSession({
 
   function openPrep() {
     loading = null;
-    selected = save.checkpoint;
+    selected = isRework ? 1 : save.checkpoint;
     owner.dispose();
     dialogue.reset();
     fx.reset();
@@ -278,12 +282,12 @@ export function createSession({
         sessionSave = result.save;
         save = playableSave(sessionSave);
         sessionNotice = null;
-        selected = save.checkpoint;
+        selected = isRework ? 1 : save.checkpoint;
         applySettings();
         showPhase(PHASES.LANGUAGE);
       } else renderPhase();
     },
-  }, notice);
+  }, notice, isRework);
 
   const dialogue = createDialogue(root, t, toggleLanguage, notice);
   const pauseMenu = createPauseMenu({
@@ -296,7 +300,7 @@ export function createSession({
   });
 
   const simulation = createSimulation({
-    state, owner, input, audio, fx, hud, onOutcome: enterDebrief,
+    state, owner, input, audio, fx, hud, chase: view.chase, onOutcome: enterDebrief,
     onMissionEvent: (mission, event) => {
       if (event === 'choose') choose(mission, () => {
         hud.showToast('roofRestored', 2.5);
@@ -315,7 +319,8 @@ export function createSession({
     if (mission.level.district) mission.level.update(mission.elapsed, mission.keeperPosition, mission.keeperRoute.arrived);
     else mission.level.update(mission.elapsed, mission.player.getPosition());
     fx.update(dt);
-    view.updateCamera(state.camera, dt);
+    if (mission.level.district) view.updateChase(mission.player, mission.level, dt);
+    else view.updateCamera(state.camera, dt);
     updateHud(dt);
   }
 

@@ -165,3 +165,32 @@ test('a failed clip load releases every fulfilled asset and the next attempt suc
   assert.equal(requests.length, 6);
   actor.dispose();
 });
+
+test('the chase frames the rendered Vanguard rig at about one third of landscape height', async () => {
+  const cache = createModelCache({ loadAsync: (url) => parse(url.split('/').at(-1)) });
+  const actor = await loadVanguard(cache);
+  const { createChaseCamera } = await import('../src/core/chaseCamera.js');
+  const { PerspectiveCamera } = await import('three');
+  actor.root.updateMatrixWorld(true);
+  const vertices = [];
+  actor.root.traverseVisible((mesh) => {
+    if (!mesh.isSkinnedMesh) return;
+    for (let i = 0; i < mesh.geometry.attributes.position.count; i++) {
+      vertices.push(mesh.getVertexPosition(i, new Vector3()).applyMatrix4(mesh.matrixWorld));
+    }
+  });
+  for (const aspect of [16 / 9, 740 / 320, 915 / 412]) {
+    const camera = new PerspectiveCamera(46, aspect, 0.13, 225);
+    createChaseCamera(camera).reset(new Vector3(), new Vector3(), []);
+    let min = Infinity;
+    let max = -Infinity;
+    for (const point of vertices) {
+      const { y } = point.clone().project(camera);
+      min = Math.min(min, y);
+      max = Math.max(max, y);
+    }
+    const fraction = (max - min) / 2;
+    assert.ok(fraction >= 0.28 && fraction <= 0.36, `height fraction ${fraction} at ${aspect}`);
+  }
+  actor.dispose();
+});

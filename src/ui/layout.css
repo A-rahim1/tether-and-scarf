@@ -1,0 +1,42 @@
+#touch-controls.chase .touch-actions {
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(18px, env(safe-area-inset-bottom));
+}
+
+#btn-dodge {
+  border-color: #e6bb79;
+  background:
+    linear-gradient(90deg, rgba(230, 187, 121, 0.38) var(--dodge-recovery, 0%), transparent 0),
+    rgba(15, 23, 36, 0.78);
+}
+
+#btn-dodge.pressed {
+  background-color: rgba(230, 187, 121, 0.42);
+}
+
+@media (orientation: landscape) and (max-height: 420px) {
+  #touch-controls.chase .joystick-zone {
+    width: 108px;
+    height: 108px;
+  }
+
+  #touch-controls.chase .touch-btn {
+    min-width: 60px;
+    padding-inline: 10px;
+  }
+
+  #touch-controls.chase .touch-actions {
+    gap: 8px;
+  }
+
+  #touch-controls.chase .touch-btn-row {
+    gap: 8px;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 420px) {
+  .hud-wrap.chase #hud-hint {
+    top: max(78px, calc(env(safe-area-inset-top) + 68px));
+    bottom: auto;
+  }
+}

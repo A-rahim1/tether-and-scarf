@@ -4,6 +4,7 @@ import { PHASES, createInitialState } from './core/state.js';
 import { createRendererBundle } from './core/renderer.js';
 import { createInputController } from './core/input.js';
 import { createAudio } from './core/audio.js';
+import './ui/layout.css';
 import { createFxSystem } from './core/fx.js';
 
 const search = new URLSearchParams(window.location.search);
@@ -45,7 +46,11 @@ window.addEventListener('keydown', (event) => {
   }
 });
 
-window.addEventListener('resize', () => { drawRequested = true; });
+window.addEventListener('resize', () => {
+  view.chase.clearPendingLook();
+  drawRequested = true;
+});
+window.addEventListener('blur', () => { view.chase.clearPendingLook(); });
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) session.pause();

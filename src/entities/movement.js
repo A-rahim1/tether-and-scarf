@@ -43,3 +43,39 @@ export function moveOnSurfaces(surfaces, position, velocity, dt, fallY, spawn) {
   }
   return false;
 }
+
+const DODGE_DURATION = 0.19;
+const DODGE_SPEED = 16;
+export const DODGE_COOLDOWN = 0.85;
+const DODGE_IMMUNITY = 0.14;
+
+export function createDodge() {
+  let cooldown = 0;
+  let duration = 0;
+  let x = 0;
+  let z = 0;
+  return {
+    canStart: (dt = 0) => cooldown <= dt,
+    advance(dt) {
+      cooldown = Math.max(0, cooldown - dt);
+      duration = Math.max(0, duration - dt);
+    },
+    start({ moveX = 0, moveZ = 0 }, facingYaw) {
+      if (cooldown > 0) return false;
+      const length = Math.hypot(moveX, moveZ);
+      x = (length > 0.1 ? moveX / length : Math.sin(facingYaw)) * DODGE_SPEED;
+      z = (length > 0.1 ? moveZ / length : Math.cos(facingYaw)) * DODGE_SPEED;
+      cooldown = DODGE_COOLDOWN;
+      duration = DODGE_DURATION;
+      return true;
+    },
+    apply(velocity) {
+      velocity.x = x;
+      velocity.z = z;
+    },
+    reset() { duration = cooldown = 0; },
+    get active() { return duration > 0; },
+    get invulnerable() { return duration > DODGE_DURATION - DODGE_IMMUNITY; },
+    get cooldown() { return cooldown; },
+  };
+}
