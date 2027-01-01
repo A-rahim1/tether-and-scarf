@@ -38,7 +38,9 @@ export function createInputController({
   }
 
   function enqueue(action) {
-    queues[action].push({ timestamp: now(), aim: ['grapple', 'strike', 'dodge'].includes(action) ? readMovement() : null });
+    const press = { timestamp: now(), aim: ['grapple', 'strike', 'dodge'].includes(action) ? readMovement() : null };
+    queues[action].push(press);
+    return press;
   }
 
   listen(keyboard, 'keydown', (event) => {
@@ -130,9 +132,11 @@ export function createInputController({
     const button = doc.getElementById(`btn-${action}`);
     if (!button) continue;
     let pointerId = null;
+    let pendingPress;
     function release() {
       const id = pointerId;
       pointerId = null;
+      pendingPress = null;
       button.classList.remove('pressed');
       if (button.hasPointerCapture?.(id)) button.releasePointerCapture(id);
     }
@@ -143,11 +147,16 @@ export function createInputController({
       pointerId = event.pointerId;
       button.setPointerCapture?.(pointerId);
       button.classList.add('pressed');
-      enqueue(action);
+      pendingPress = enqueue(action);
     });
     for (const event of releaseEvents) {
       listen(button, event, (pointer) => {
-        if (pointer.pointerId === pointerId) release();
+        if (pointer.pointerId !== pointerId) return;
+        if (event !== 'pointerup') {
+          const index = queues[action].indexOf(pendingPress);
+          if (index >= 0) queues[action].splice(index, 1);
+        }
+        release();
       });
     }
     listen(button, 'click', (event) => {

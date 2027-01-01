@@ -142,6 +142,11 @@ test('landscape steering, canvas look and Dodge each own their pointer', () => {
   assert.equal(frame.lookX, -3);
   assert.equal(frame.moveZ, -1);
 
+  pointer(dodge, 'pointerdown', 3);
+  pointer(dodge, 'pointercancel', 3);
+  assert.equal(input.sample().dodgePressed, false);
+  assert.equal(input.sample().moveZ, -1);
+
   pointer(look, 'pointercancel', 2);
   pointer(look, 'pointermove', 2, 120, 55);
   assert.equal(input.sample().lookX, 0);
