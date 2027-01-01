@@ -99,6 +99,7 @@ function injectHudStyles() {
       font-size: 10px;
       color: #93a4bd;
     }
+    .hud-lock { color: #92ecf9; }
     .hud-right {
       display: flex;
       flex-direction: column;
@@ -140,7 +141,8 @@ function injectHudStyles() {
       font-size: 10px;
       font-weight: 700;
       letter-spacing: 0.08em;
-      padding: 5px 10px;
+      padding: 5px 8px;
+      min-height: 34px;
       border-radius: 8px;
     }
     .hud-prep-btn:hover {
@@ -168,14 +170,19 @@ function injectHudStyles() {
       transform: translateY(0);
     }
     @media (max-width: 520px) {
-      .hud-card { min-width: 112px; padding: 6px 8px; }
-      .hud-center { display: none; }
+      .hud-top { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; }
+      .hud-card { min-width: 0; padding: 6px; }
+      .hud-center { min-width: 0; }
+      .hud-gate-title { letter-spacing: 0.03em; }
+    }
+    @media (pointer: coarse) {
+      .hud-prep-btn { min-height: 48px; min-width: 48px; }
     }
   `;
   document.head.appendChild(style);
 }
 
-export function createHud({ onOpenPrep, onToggleMute }) {
+export function createHud({ onPause, onToggleMute }) {
   injectHudStyles();
   const hudRoot = document.getElementById('hud-root');
   hudRoot.innerHTML = '';
@@ -203,14 +210,15 @@ export function createHud({ onOpenPrep, onToggleMute }) {
         <div class="hud-gate-title">GATE UNLOCK · <span id="hud-gate-txt">0%</span></div>
         <div class="hud-bar"><div class="hud-bar-fill fill-gate" id="hud-gate-bar"></div></div>
         <div class="hud-sub" id="hud-sentinels-txt">Sentinels: 2</div>
+        <div class="hud-sub hud-lock" id="hud-lock" hidden></div>
       </div>
 
       <div class="hud-right">
         <div class="hud-pill" id="hud-posture-pill">FOLLOW</div>
         <div class="hud-pill shards">SHARDS <span id="hud-shards-txt">3</span></div>
         <div class="hud-btn-row">
-          <button class="hud-prep-btn" id="hud-mute-btn" type="button">SFX</button>
-          <button class="hud-prep-btn" id="hud-prep-btn" type="button">PREP</button>
+          <button class="hud-prep-btn" id="hud-mute-btn" type="button" aria-pressed="false">SFX</button>
+          <button class="hud-prep-btn" id="hud-prep-btn" type="button" aria-keyshortcuts="Escape">PAUSE</button>
         </div>
       </div>
     </div>
@@ -227,6 +235,7 @@ export function createHud({ onOpenPrep, onToggleMute }) {
   const gateTxt = wrap.querySelector('#hud-gate-txt');
   const gateBar = wrap.querySelector('#hud-gate-bar');
   const sentinelsTxt = wrap.querySelector('#hud-sentinels-txt');
+  const lock = wrap.querySelector('#hud-lock');
   const posturePill = wrap.querySelector('#hud-posture-pill');
   const shardsTxt = wrap.querySelector('#hud-shards-txt');
   const muteBtn = wrap.querySelector('#hud-mute-btn');
@@ -234,10 +243,11 @@ export function createHud({ onOpenPrep, onToggleMute }) {
   const toastEl = wrap.querySelector('#hud-toast');
   const touchPostureBtn = document.getElementById('btn-posture');
 
-  prepBtn.addEventListener('click', () => onOpenPrep?.());
+  prepBtn.addEventListener('click', () => onPause?.());
   muteBtn.addEventListener('click', () => {
     const isMuted = onToggleMute?.();
     muteBtn.textContent = isMuted ? 'MUTED' : 'SFX';
+    muteBtn.setAttribute('aria-pressed', String(isMuted));
   });
 
   let toastTimer = 0;
@@ -248,7 +258,22 @@ export function createHud({ onOpenPrep, onToggleMute }) {
     toastTimer = duration;
   }
 
-  function update(state, aliveSentinels, dt) {
+  function setText(element, value) {
+    const text = String(value);
+    if (element.textContent !== text) element.textContent = text;
+  }
+
+  function setMeter(element, percent) {
+    const width = `${Math.round(percent)}%`;
+    if (element.style.width !== width) element.style.width = width;
+  }
+
+  function reset() {
+    toastTimer = 0;
+    toastEl.classList.remove('visible');
+  }
+
+  function update(state, aliveSentinels, dt, offscreenLock = '') {
     const visible = state.phase === PHASES.EXECUTE;
     wrap.classList.toggle('hidden', !visible);
     if (!visible) return;
@@ -258,23 +283,25 @@ export function createHud({ onOpenPrep, onToggleMute }) {
     const gasPct = Math.max(0, (state.run.gas / state.run.maxGas) * 100);
     const gatePct = Math.round(state.run.gateProgress * 100);
 
-    hpTxt.textContent = Math.round(state.run.playerHp);
-    hpBar.style.width = `${hpPct}%`;
-    keeperTxt.textContent = Math.round(state.run.keeperHp);
-    keeperBar.style.width = `${kpPct}%`;
-    gasTxt.textContent = `${Math.round(gasPct)}%`;
-    gasBar.style.width = `${gasPct}%`;
+    setText(hpTxt, Math.round(state.run.playerHp));
+    setMeter(hpBar, hpPct);
+    setText(keeperTxt, Math.round(state.run.keeperHp));
+    setMeter(keeperBar, kpPct);
+    setText(gasTxt, `${Math.round(gasPct)}%`);
+    setMeter(gasBar, gasPct);
 
-    gateTxt.textContent = `${gatePct}%`;
-    gateBar.style.width = `${gatePct}%`;
-    sentinelsTxt.textContent = `Sentinels: ${aliveSentinels}`;
-    shardsTxt.textContent = state.supplyShards;
+    setText(gateTxt, `${gatePct}%`);
+    setMeter(gateBar, gatePct);
+    setText(sentinelsTxt, state.run.gateOpening > 0 ? 'Gate opening' : `Sentinels: ${aliveSentinels}`);
+    setText(shardsTxt, state.supplyShards);
+    lock.hidden = !offscreenLock;
+    if (offscreenLock) setText(lock, `Lock ${offscreenLock}`);
 
     const isHold = state.run.posture === POSTURES.HOLD;
-    posturePill.textContent = state.run.posture;
+    setText(posturePill, state.run.posture);
     posturePill.classList.toggle('hold', isHold);
     if (touchPostureBtn) {
-      touchPostureBtn.textContent = isHold ? 'GO (FOLLOW)' : 'HOLD';
+      setText(touchPostureBtn, isHold ? 'GO (FOLLOW)' : 'HOLD');
     }
 
     if (toastTimer > 0) {
@@ -285,5 +312,5 @@ export function createHud({ onOpenPrep, onToggleMute }) {
     }
   }
 
-  return { update, showToast };
+  return { update, showToast, reset };
 }

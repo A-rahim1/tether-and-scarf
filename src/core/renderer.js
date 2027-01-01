@@ -25,14 +25,17 @@ export function createRendererBundle(canvas) {
     powerPreference: 'high-performance',
   });
 
-  // Capped pixelRatio keeps mid-range Android Chrome smooth
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  function pixelRatio() {
+    const cap = navigator.maxTouchPoints > 0 ? 1.25 : 2;
+    return Math.min(window.devicePixelRatio || 1, cap);
+  }
+  renderer.setPixelRatio(pixelRatio());
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.1;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(PALETTE.skyBg);
@@ -80,20 +83,27 @@ export function createRendererBundle(canvas) {
     const h = Math.max(window.innerHeight, 1);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.setPixelRatio(pixelRatio());
     renderer.setSize(w, h, false);
   }
   window.addEventListener('resize', handleResize);
 
+  const followTarget = new THREE.Vector3();
+  const cameraLead = new THREE.Vector3();
+  const aim = new THREE.Vector3();
+
+  function resetCamera(camState) {
+    followTarget.set(camState.targetX, camState.targetY, camState.targetZ);
+    cameraLead.set(0, 0, 0);
+    updateCamera(camState, 0);
+  }
+
   function updateCamera(camState, dt) {
     const smooth = 1 - Math.exp(-8 * dt);
-    const desiredX = camState.targetX + cameraOffset.x + camState.tiltX * 1.4;
-    const desiredY = camState.targetY + cameraOffset.y;
-    const desiredZ = camState.targetZ + cameraOffset.z + camState.tiltZ * 1.4;
-
-    camera.position.x += (desiredX - camera.position.x) * smooth;
-    camera.position.y += (desiredY - camera.position.y) * smooth;
-    camera.position.z += (desiredZ - camera.position.z) * smooth;
+    aim.set(camState.targetX, camState.targetY, camState.targetZ);
+    followTarget.lerp(aim, smooth);
+    cameraLead.set(camState.tiltX, 0, camState.tiltZ).clampLength(0, 1);
+    camera.position.copy(followTarget).add(cameraOffset).addScaledVector(cameraLead, 0.55);
 
     let shakeX = 0;
     let shakeY = 0;
@@ -104,10 +114,23 @@ export function createRendererBundle(canvas) {
     }
 
     camera.lookAt(
-      camState.targetX + shakeX,
-      camState.targetY + 0.5 + shakeY,
-      camState.targetZ
+      followTarget.x + cameraLead.x + shakeX,
+      followTarget.y + 0.5 + shakeY,
+      followTarget.z + cameraLead.z
     );
+  }
+
+  const projectedLock = new THREE.Vector3();
+  const directions = ['→', '↗', '↑', '↖', '←', '↙', '↓', '↘'];
+
+  function offscreenLockDirection(position) {
+    if (!position) return '';
+    camera.updateMatrixWorld();
+    projectedLock.copy(position).project(camera);
+    const { x, y } = projectedLock;
+    if (Math.abs(x) <= 0.94 && Math.abs(y) <= 0.94) return '';
+    const direction = Math.round(Math.atan2(y, x) / (Math.PI / 4));
+    return directions[(direction + directions.length) % directions.length];
   }
 
   function updateAtmosphere(time, dt) {
@@ -125,6 +148,8 @@ export function createRendererBundle(canvas) {
     camera,
     cameraOffset,
     updateCamera,
+    resetCamera,
+    offscreenLockDirection,
     updateAtmosphere,
     dispose,
   };

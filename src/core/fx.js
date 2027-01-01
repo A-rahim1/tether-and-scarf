@@ -23,6 +23,7 @@ export function createFxSystem(scene) {
       opacity: 1,
     });
 
+    const batch = { remaining: count };
     for (let i = 0; i < count; i++) {
       const mesh = new THREE.Mesh(cubeGeo, mat);
       mesh.position.copy(origin);
@@ -34,6 +35,7 @@ export function createFxSystem(scene) {
       bursts.push({
         mesh,
         mat,
+        batch,
         vx: Math.cos(angle) * spd,
         vy: speed * (0.35 + Math.random() * 0.7),
         vz: Math.sin(angle) * spd,
@@ -49,7 +51,7 @@ export function createFxSystem(scene) {
       const b = bursts[i];
       b.life -= dt;
       if (b.life <= 0) {
-        scene.remove(b.mesh);
+        removeBurst(b);
         bursts.splice(i, 1);
         continue;
       }
@@ -69,10 +71,20 @@ export function createFxSystem(scene) {
     }
   }
 
-  function dispose() {
-    for (const b of bursts) scene.remove(b.mesh);
+  function removeBurst(burst) {
+    scene.remove(burst.mesh);
+    if (--burst.batch.remaining === 0) burst.mat.dispose();
+  }
+
+  function reset() {
+    for (const burst of bursts) removeBurst(burst);
     bursts.length = 0;
   }
 
-  return { spawnBurst, update, dispose };
+  function dispose() {
+    reset();
+    cubeGeo.dispose();
+  }
+
+  return { spawnBurst, update, reset, dispose };
 }

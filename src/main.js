@@ -6,6 +6,8 @@ import {
   togglePosture,
   resetRunState,
   setPhase,
+  advanceRunClock,
+  settleRun,
 } from './core/state.js';
 import { createRendererBundle, PALETTE } from './core/renderer.js';
 import { createInputController } from './core/input.js';
@@ -18,6 +20,7 @@ import { createEnemies } from './entities/enemies.js';
 import { createSquad } from './entities/squad.js';
 import { createHud } from './ui/hud.js';
 import { createOverlayManager } from './ui/prepScreen.js';
+import { createPauseMenu } from './ui/pause.js';
 
 const canvas = document.getElementById('game-canvas');
 const touchRoot = document.getElementById('touch-controls');
@@ -35,13 +38,18 @@ const squad = createSquad(view.scene, state, level);
 const input = createInputController();
 
 // Unlock Web Audio cleanly on first pointer/key gesture
-window.addEventListener('pointerdown', () => audio.unlock(), { once: true });
-window.addEventListener('keydown', () => audio.unlock(), { once: true });
+window.addEventListener('pointerdown', unlockAudio, { once: true });
+window.addEventListener('keydown', unlockAudio, { once: true });
+
+function unlockAudio() {
+  if (!document.hidden) audio.unlock();
+}
 
 const isTouchDevice =
   'ontouchstart' in window || navigator.maxTouchPoints > 0;
 
-let lastShardsEarned = 0;
+let elapsedTime = 0;
+let lastTime = performance.now();
 
 function syncSave() {
   saveData = persistSave({
@@ -54,32 +62,57 @@ function syncSave() {
 
 function resetEntities() {
   resetRunState(state);
-  player.root.position.copy(level.playerSpawn);
-  player.velocity.set(0, 0, 0);
+  elapsedTime = 0;
+  input.clear();
+  fx.reset();
+  player.reset();
   keeper.reset();
   enemies.reset();
   squad.rebuildFromUpgrades();
+  hud.reset();
+  state.camera.targetX = level.playerSpawn.x;
+  state.camera.targetZ = level.playerSpawn.z;
+  view.resetCamera(state.camera);
 }
 
-function updateTouchVisibility() {
-  if (!touchRoot) return;
-  const showTouch = isTouchDevice && state.phase === PHASES.EXECUTE;
-  touchRoot.classList.toggle('active', showTouch);
+function showPhase(phase, shardsEarned = 0) {
+  input.clear();
+  setPhase(state, phase);
+  input.setEnabled(phase === PHASES.EXECUTE);
+  const showTouch = isTouchDevice && phase === PHASES.EXECUTE;
+  touchRoot?.classList.toggle('active', showTouch);
+  touchRoot?.setAttribute('aria-hidden', String(!showTouch));
+  overlays.sync(state, level.meta, shardsEarned);
+  hud.update(state, enemies.aliveCount(), 0);
+  pauseMenu.sync(phase === PHASES.PAUSE);
+  lastTime = performance.now();
+}
+
+function deploy() {
+  resetEntities();
+  showPhase(PHASES.EXECUTE);
+  hud.showToast('PROTECT THE KEEPER', 1.1);
+  document.getElementById('hud-prep-btn').blur();
+}
+
+function pause() {
+  if (state.phase === PHASES.EXECUTE) showPhase(PHASES.PAUSE);
+}
+
+function resume() {
+  if (state.phase !== PHASES.PAUSE || document.hidden) return;
+  showPhase(PHASES.EXECUTE);
+  document.getElementById('hud-prep-btn').blur();
 }
 
 const hud = createHud({
-  onOpenPrep: () => {
-    audio.playUiClick();
-    setPhase(state, PHASES.PREP);
-    overlays.sync(state, level.meta);
-    updateTouchVisibility();
-  },
+  onPause: pause,
   onToggleMute: () => audio.toggleMute(),
 });
 
 const overlays = createOverlayManager({
   onBuyUpgrade: (id) => {
-    if (state.supplyShards < 1) return;
+    if (state.phase !== PHASES.PREP || state.supplyShards < 1) return;
     if (id === 'scout' && !state.upgrades.hasScout) {
       state.upgrades.hasScout = true;
       state.supplyShards -= 1;
@@ -101,27 +134,22 @@ const overlays = createOverlayManager({
     overlays.sync(state, level.meta);
   },
   onDeploy: () => {
+    if (state.phase !== PHASES.PREP) return;
     audio.playUiClick();
-    resetEntities();
-    setPhase(state, PHASES.EXECUTE);
-    overlays.sync(state, level.meta);
-    updateTouchVisibility();
-    hud.showToast('PROTECT THE KEEPER', 1.1);
+    deploy();
   },
   onRetry: () => {
+    if (state.phase !== PHASES.DEBRIEF) return;
     audio.playUiClick();
-    resetEntities();
-    setPhase(state, PHASES.EXECUTE);
-    overlays.sync(state, level.meta);
-    updateTouchVisibility();
+    deploy();
   },
   onOpenPrep: () => {
+    if (state.phase !== PHASES.DEBRIEF) return;
     audio.playUiClick();
-    setPhase(state, PHASES.PREP);
-    overlays.sync(state, level.meta);
-    updateTouchVisibility();
+    showPhase(PHASES.PREP);
   },
   onResetSave: () => {
+    if (state.phase !== PHASES.PREP || !window.confirm('Clear purchases, shards and run history?')) return;
     audio.playUiClick();
     saveData = clearSave();
     state.supplyShards = saveData.supplyShards;
@@ -131,20 +159,43 @@ const overlays = createOverlayManager({
   },
 });
 
-setPhase(state, PHASES.PREP);
-overlays.sync(state, level.meta);
-updateTouchVisibility();
+const pauseMenu = createPauseMenu({
+  onResume: resume,
+  onRestart: () => {
+    if (window.confirm('Abandon this run and restart the district?')) deploy();
+  },
+  onReturnToPrep: () => {
+    if (window.confirm('Abandon this run and return to prep?')) {
+      resetEntities();
+      showPhase(PHASES.PREP);
+    }
+  },
+});
 
-let lastTime = performance.now();
-let elapsedTime = 0;
+showPhase(PHASES.PREP);
+
+window.addEventListener('keydown', (event) => {
+  if (event.code !== 'Escape' || event.repeat) return;
+  if (state.phase === PHASES.EXECUTE || state.phase === PHASES.PAUSE) {
+    event.preventDefault();
+    if (state.phase === PHASES.EXECUTE) pause();
+    else resume();
+  }
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) pause();
+  lastTime = performance.now();
+});
 
 function enterDebrief() {
+  let shardsEarned = 0;
   const won = state.run.outcome === 'victory';
   audio.playOutcome(won);
 
   if (won) {
-    lastShardsEarned = level.meta.rewardShards;
-    state.supplyShards += lastShardsEarned;
+    shardsEarned = level.meta.rewardShards;
+    state.supplyShards += shardsEarned;
     saveData.stats.runsCompleted = (saveData.stats.runsCompleted || 0) + 1;
     fx.spawnBurst(level.gatePos.clone().setY(2.2), {
       color: PALETTE.pylonCyan,
@@ -154,45 +205,25 @@ function enterDebrief() {
       life: 0.9,
       gravity: 6,
     });
-  } else {
-    lastShardsEarned = 0;
   }
   saveData.stats.sentinelsDefeated =
     (saveData.stats.sentinelsDefeated || 0) + state.run.sentinelsDefeated;
   syncSave();
 
-  setPhase(state, PHASES.DEBRIEF);
-  overlays.sync(state, level.meta, lastShardsEarned);
-  updateTouchVisibility();
+  showPhase(PHASES.DEBRIEF, shardsEarned);
 }
 
-function update(dt) {
-  const inp = input.sample();
-
-  // Gentle live courtyard orbit while on Prep/Debrief
-  if (state.phase !== PHASES.EXECUTE) {
-    state.camera.targetX = Math.sin(elapsedTime * 0.22) * 3.2;
-    state.camera.targetZ = Math.cos(elapsedTime * 0.22) * 2.2 - 1.5;
-    level.update(elapsedTime);
-    fx.update(dt);
-    view.updateAtmosphere(elapsedTime, dt);
-    view.updateCamera(state.camera, dt);
-    hud.update(state, enemies.aliveCount(), dt);
+function updateMission(dt, inp) {
+  advanceRunClock(state, dt);
+  if (state.hitStop > 0) {
+    state.hitStop = Math.max(0, state.hitStop - dt);
     return;
   }
 
-  if (inp.posturePressed && !state.run.outcome) {
+  if (inp.posturePressed) {
     const next = togglePosture(state);
     audio.playPosture(next === POSTURES.HOLD);
     hud.showToast(`KEEPER: ${next}`, 0.65);
-  }
-
-  // Brief hit-stop freeze on Momentum Crits & weak-point hits
-  if (state.hitStop > 0) {
-    state.hitStop = Math.max(0, state.hitStop - dt);
-    fx.update(dt);
-    view.updateCamera(state.camera, dt);
-    return;
   }
 
   const wasGrappling = player.isGrappling();
@@ -278,28 +309,52 @@ function update(dt) {
     dt
   );
 
-  if (state.run.outcome) {
-    enterDebrief();
+  if (state.run.gateOpening > 0) {
+    const focus = Math.min(1, state.run.gateOpening / 0.45);
+    state.camera.targetX += (level.gatePos.x - state.camera.targetX) * focus;
+    state.camera.targetZ += (level.gatePos.z - state.camera.targetZ) * focus;
   }
 
-  level.update(elapsedTime);
-  fx.update(dt);
-  view.updateAtmosphere(elapsedTime, dt);
-  view.updateCamera(state.camera, dt);
-  hud.update(state, enemies.aliveCount(), dt);
+  if (settleRun(state)) enterDebrief();
 }
 
+const MAX_STEP = 1 / 60;
+
 function loop(now) {
-  const rawDt = (now - lastTime) / 1000;
+  const previousFrame = lastTime;
+  const dt = Math.max(0, Math.min((now - previousFrame) / 1000, MAX_STEP * 3));
   lastTime = now;
 
-  // Clamp dt so tab-switching never explodes physics
-  const dt = Math.min(rawDt, 0.05);
-  elapsedTime += dt;
+  if (!document.hidden && state.phase !== PHASES.PAUSE) {
+    elapsedTime += dt;
+    if (state.phase === PHASES.EXECUTE && dt > 0) {
+      const ready = state.hitStop <= 0;
+      const inputFrame = input.sample({
+        grapple: ready,
+        posture: ready,
+        strike: ready && player.canStrike(Math.min(dt, MAX_STEP)),
+      }, previousFrame);
+      const movement = { moveX: inputFrame.moveX, moveZ: inputFrame.moveZ };
+      let remaining = dt;
+      let stepInput = inputFrame;
+      while (remaining > 0 && state.phase === PHASES.EXECUTE) {
+        const step = Math.min(remaining, MAX_STEP);
+        updateMission(step, stepInput);
+        stepInput = movement;
+        remaining -= step;
+      }
+    } else if (state.phase === PHASES.PREP) {
+      state.camera.targetX = Math.sin(elapsedTime * 0.22) * 3.2;
+      state.camera.targetZ = Math.cos(elapsedTime * 0.22) * 2.2 - 1.5;
+    }
 
-  update(dt);
-  view.renderer.render(view.scene, view.camera);
-
+    level.update(elapsedTime);
+    fx.update(dt);
+    view.updateAtmosphere(elapsedTime, dt);
+    view.updateCamera(state.camera, dt);
+    hud.update(state, enemies.aliveCount(), dt, view.offscreenLockDirection(player.getLockPosition()));
+  }
+  if (!document.hidden) view.renderer.render(view.scene, view.camera);
   requestAnimationFrame(loop);
 }
 

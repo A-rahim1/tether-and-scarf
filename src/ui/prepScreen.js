@@ -15,14 +15,22 @@ function injectOverlayStyles() {
       inset: 0;
       display: flex;
       align-items: center;
-      justify-content: center;
-      padding: 18px;
+      justify-content: flex-start;
+      flex-direction: column;
+      padding: max(18px, env(safe-area-inset-top))
+        max(18px, env(safe-area-inset-right))
+        max(18px, env(safe-area-inset-bottom))
+        max(18px, env(safe-area-inset-left));
       background: rgba(10, 16, 26, 0.56);
       backdrop-filter: blur(5px);
       overflow-y: auto;
+      overscroll-behavior: contain;
+      touch-action: pan-y;
     }
     .ts-panel {
       width: min(560px, 100%);
+      flex: none;
+      margin-block: auto;
       background: rgba(15, 23, 36, 0.92);
       border: 1px solid rgba(147, 164, 189, 0.28);
       border-radius: 18px;
@@ -30,6 +38,13 @@ function injectOverlayStyles() {
       box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
       color: #e8eef7;
     }
+    .ts-pause {
+      max-width: calc(100% - max(18px, env(safe-area-inset-left)) - max(18px, env(safe-area-inset-right)));
+      max-height: calc(100% - max(18px, env(safe-area-inset-top)) - max(18px, env(safe-area-inset-bottom)));
+      margin: auto;
+    }
+    .ts-pause::backdrop { background: rgba(10, 16, 26, 0.65); }
+    .ts-pause button { min-height: 48px; }
     .ts-kicker {
       font-size: 10px;
       font-weight: 800;
@@ -204,6 +219,7 @@ export function createOverlayManager({
   }
 
   function renderPrep(state, levelMeta) {
+    const scrollTop = root.firstElementChild?.scrollTop ?? 0;
     const u = state.upgrades;
     const cards = [
       {
@@ -282,6 +298,7 @@ export function createOverlayManager({
       </div>
     `;
 
+    root.firstElementChild.scrollTop = scrollTop;
     root.querySelectorAll('[data-upgrade]').forEach((btn) => {
       btn.addEventListener('click', () => {
         onBuyUpgrade?.(btn.dataset.upgrade);
