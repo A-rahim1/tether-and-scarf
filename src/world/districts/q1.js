@@ -25,6 +25,9 @@ const volumes = [
   box('high-walk', 5, 9, 2.56, 3.25, -8, -2.5, iron, true),
   box('span', -7, 9, 2.56, 3.25, -12, -8, pale, true),
   box('roof', -10, -5, 2.56, 3.25, -16, -7, rust, true),
+  ...Array.from({ length: 12 }, (_, index) =>
+    box(`lock-stair-${index}`, -9.5, -5.5, -2, (12 - index) * 0.25,
+      -16.15 - index * 0.55, -15.59 - index * 0.55, index % 2 ? stone : pale, true)),
   box('east-pier', 5, 6.3, -2, 2.56, -11.4, -10.4, iron),
   box('west-pier', -6.8, -5.6, -2, 2.56, -11.4, -10.4, iron),
   box('crane-post', -3.65, -3, 0, 6.4, -5.6, -5, iron),

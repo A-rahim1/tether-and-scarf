@@ -41,6 +41,10 @@ test('Pier Steps supports a lower walker and an upper walker at the same coordin
   assert.equal(surfaces.support(1, -10, lower.position.y).id, 'q1.lower');
   upper.advance(-6, 0, 85);
   assert.equal(surfaces.support(upper.position.x, upper.position.z, upper.position.y).id, 'q1.roof');
+  upper.advance(0, -6, 121);
+  upper.advance(6, 0, 95);
+  assert.ok(upper.position.distanceTo(pierSteps.gatePos) < 0.8);
+  assert.equal(upper.position.y, 0);
 });
 
 test('tall walls and overhead spans block motion while a fall recovers at spawn', () => {
