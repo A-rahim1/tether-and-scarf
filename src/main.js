@@ -29,7 +29,7 @@ let saveData = loadSave();
 const state = createInitialState(saveData);
 const view = createRendererBundle(canvas);
 const audio = createAudio();
-const fx = createFxSystem(view.scene);
+const fx = createFxSystem(view.scene, view.quality.burstCapacity);
 const level = loadLevel(state.districtIndex, view.scene);
 const player = createPlayer(view.scene, level);
 const keeper = createKeeper(view.scene, level);
@@ -348,9 +348,9 @@ function loop(now) {
       state.camera.targetZ = Math.cos(elapsedTime * 0.22) * 2.2 - 1.5;
     }
 
-    level.update(elapsedTime);
+    level.update(elapsedTime, player.getPosition());
     fx.update(dt);
-    view.updateAtmosphere(elapsedTime, dt);
+    view.updateAtmosphere(elapsedTime);
     view.updateCamera(state.camera, dt);
     hud.update(state, enemies.aliveCount(), dt, view.offscreenLockDirection(player.getLockPosition()));
   }

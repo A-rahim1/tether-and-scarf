@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GATE_OPEN_SECONDS, POSTURES } from '../core/state.js';
 import { PALETTE } from '../core/renderer.js';
+import { createCharacterModel, createContactShadow, disposeMeshes } from './characterModels.js';
 
 /**
  * Keeper — boy companion carrying the glowing cyan Key Shard.
@@ -19,57 +20,9 @@ export function createKeeper(scene, level) {
   root.position.copy(level.keeperSpawn);
   scene.add(root);
 
-  const tunicMat = new THREE.MeshStandardMaterial({
-    color: 0xd9d2c5,
-    roughness: 0.9,
-    flatShading: true,
-  });
-  const capeMat = new THREE.MeshStandardMaterial({
-    color: 0x3f5b78,
-    roughness: 0.85,
-    flatShading: true,
-  });
-  const skinMat = new THREE.MeshStandardMaterial({
-    color: 0xebd0be,
-    roughness: 0.8,
-    flatShading: true,
-  });
-  const shardMat = new THREE.MeshStandardMaterial({
-    color: PALETTE.pylonCyan,
-    emissive: PALETTE.pylonCyan,
-    emissiveIntensity: 1.8,
-    roughness: 0.15,
-    flatShading: true,
-  });
-
-  // Compact boy silhouette (shorter than Vanguard)
-  const body = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.24, 0.36, 0.92, 6),
-    tunicMat
-  );
-  body.position.y = 0.46;
-  body.castShadow = true;
-  root.add(body);
-
-  const shawl = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.28, 0.38, 0.34, 6),
-    capeMat
-  );
-  shawl.position.y = 0.78;
-  root.add(shawl);
-
-  const head = new THREE.Mesh(new THREE.IcosahedronGeometry(0.23, 0), skinMat);
-  head.position.y = 1.16;
-  head.castShadow = true;
-  root.add(head);
-
-  // Floating Key Shard crystal carried beside him
-  const keyShard = new THREE.Mesh(
-    new THREE.OctahedronGeometry(0.22, 0),
-    shardMat
-  );
-  keyShard.position.set(0.42, 1.05, 0.18);
-  root.add(keyShard);
+  const model = createCharacterModel('keeper');
+  const contact = createContactShadow(root, 1.26, 1.17);
+  root.add(model.root);
 
   // Posture indicator ring on the ground
   const ringMat = new THREE.MeshBasicMaterial({
@@ -131,6 +84,8 @@ export function createKeeper(scene, level) {
   }
 
   function update(playerPos, state, time, dt, squadBonus = { channelMult: 1 }) {
+    const startX = root.position.x;
+    const startZ = root.position.z;
     const distToGate = Math.hypot(
       root.position.x - level.gatePos.x,
       root.position.z - level.gatePos.z
@@ -147,9 +102,6 @@ export function createKeeper(scene, level) {
         root.position.x += (dx / dist) * step;
         root.position.z += (dz / dist) * step;
         root.rotation.y = Math.atan2(dx, dz);
-        body.position.y = 0.46 + Math.abs(Math.sin(time * 10)) * 0.06;
-      } else {
-        body.position.y = 0.46;
       }
       resolveBounds(root.position);
       ringMat.color.setHex(PALETTE.pylonCyan);
@@ -159,7 +111,6 @@ export function createKeeper(scene, level) {
         level.gatePos.x - root.position.x,
         level.gatePos.z - root.position.z
       );
-      body.position.y = 0.46;
       ringMat.color.setHex(0xffffff);
 
       state.run.gateProgress = Math.min(
@@ -168,15 +119,16 @@ export function createKeeper(scene, level) {
       );
     } else {
       // HOLD posture
-      body.position.y = 0.42;
       ringMat.color.setHex(PALETTE.flameAmber);
-
     }
 
-    // Animate Key Shard orbit/float
-    keyShard.rotation.y = time * (isChanneling ? 5.2 : 2.1);
-    keyShard.position.y =
-      (isChanneling ? 1.55 : 1.08) + Math.sin(time * 4) * 0.09;
+    const ground = level.groundHeight?.(root.position.x, root.position.z) ?? 0;
+    model.root.position.y = ground;
+    contact.position.y = ground + 0.018;
+    postureRing.position.y = ground + 0.035;
+    model.pose(time, dt, Math.hypot(root.position.x - startX, root.position.z - startZ) / Math.max(dt, 0.001), {
+      channeling: isChanneling,
+    });
 
     // Gate visual reaction when progress climbs
     if (level.gateSeam) {
@@ -192,13 +144,8 @@ export function createKeeper(scene, level) {
       if (level.gateSeam) level.gateSeam.position.y = closedSeamY + lift;
     }
 
-    // Brief hurt flash
-    if (hurtFlash > 0) {
-      hurtFlash -= dt;
-      tunicMat.color.setHex(0xe03a4c);
-    } else {
-      tunicMat.color.setHex(0xd9d2c5);
-    }
+    hurtFlash = Math.max(0, hurtFlash - dt);
+    model.setHurt(hurtFlash > 0);
 
     return { isChanneling, gateOpened: state.run.gateOpening >= GATE_OPEN_SECONDS };
   }
@@ -208,11 +155,11 @@ export function createKeeper(scene, level) {
     root.rotation.y = 0;
     isChanneling = false;
     hurtFlash = 0;
-    body.position.y = 0.46;
-    tunicMat.color.setHex(0xd9d2c5);
+    model.reset();
+    model.root.position.y = 0;
+    contact.position.y = 0.018;
+    postureRing.position.y = 0.035;
     ringMat.color.setHex(PALETTE.pylonCyan);
-    keyShard.rotation.y = 0;
-    keyShard.position.y = 1.05;
     channelRingMat.opacity = CHANNEL_RING_OPACITY;
     if (level.gateDoor) level.gateDoor.position.y = closedDoorY;
     if (level.gateSeam) {
@@ -224,6 +171,8 @@ export function createKeeper(scene, level) {
   function dispose() {
     scene.remove(root);
     scene.remove(channelRing);
+    disposeMeshes(root);
+    disposeMeshes(channelRing);
   }
 
   return {
