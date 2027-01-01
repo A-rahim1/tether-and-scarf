@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createNavigation } from '../core/navigation.js';
 import { POSTURES } from '../core/state.js';
 import { PALETTE } from '../core/renderer.js';
 import { createCharacterModel, createContactShadow, disposeMeshes } from './characterModels.js';
@@ -10,7 +11,7 @@ import { createCharacterModel, createContactShadow, disposeMeshes } from './char
  *   and gently tops up Vanguard gas when nearby.
  */
 
-export function createSquad(scene, state, level) {
+export function createSquad(scene, state, level, navigation = createNavigation(level)) {
   const units = [];
 
   const roster = new Map();
@@ -21,7 +22,7 @@ export function createSquad(scene, state, level) {
     const badge = new THREE.Mesh(new THREE.OctahedronGeometry(0.12), new THREE.MeshBasicMaterial({ color: accentColor }));
     model.root.add(badge);
     mesh.add(model.root);
-    return { role, mesh, model, contact, badge, cooldown: 0 };
+    return { role, mesh, model, contact, badge, cooldown: 0, walker: navigation.createWalker() };
   }
 
   function rebuildFromUpgrades() {
@@ -51,6 +52,7 @@ export function createSquad(scene, state, level) {
       unit.contact.position.y = 0.018;
       unit.badge.position.y = 1.92;
       unit.cooldown = 0;
+      unit.walker.reset();
       unit.model.reset();
       units.push(unit);
     }
@@ -58,7 +60,7 @@ export function createSquad(scene, state, level) {
 
   rebuildFromUpgrades();
 
-  function update(playerPos, keeperPos, enemies, stateObj, time, dt) {
+  function update(playerPos, keeperPos, enemies, stateObj, time, dt, dangers = [], visible = () => true) {
     let channelMult = 1.0;
     const aggroTargets = [];
 
@@ -67,18 +69,17 @@ export function createSquad(scene, state, level) {
       const startX = p.x;
       const startZ = p.z;
 
-      if (u.role === 'scout') {
-        const anchorTarget =
-          stateObj.run.posture === POSTURES.HOLD ? keeperPos : playerPos;
-        const dx = anchorTarget.x + 2.1 - p.x;
-        const dz = anchorTarget.z + 0.8 - p.z;
-        const d = Math.hypot(dx, dz);
-        if (d > 1.8) {
-          const step = Math.min(6.4 * dt, d);
-          p.x += (dx / d) * step;
-          p.z += (dz / d) * step;
-          u.mesh.rotation.y = Math.atan2(dx, dz);
-        }
+      const scout = u.role === 'scout';
+      const target = scout && stateObj.run.posture === POSTURES.FOLLOW && stateObj.run.keeperStatus !== 'channeling'
+        ? playerPos : keeperPos;
+      const goal = {
+        x: THREE.MathUtils.clamp(target.x + (scout ? 1.5 : -1.4), level.bounds.minX, level.bounds.maxX),
+        z: THREE.MathUtils.clamp(target.z + 0.65, level.bounds.minZ, level.bounds.maxZ),
+      };
+      u.walker.step(p, goal, scout ? 6.4 : 5.5, dt, dangers, scout ? 1.2 : 0.9);
+      if (p.x !== startX || p.z !== startZ) u.mesh.rotation.y = Math.atan2(p.x - startX, p.z - startZ);
+
+      if (scout) {
         aggroTargets.push(p);
 
         // Light chip damage on nearby Sentinel
@@ -87,7 +88,8 @@ export function createSquad(scene, state, level) {
           for (const s of enemies.sentinels) {
             if (!s.alive || s.aiState === 'dying') continue;
             const sd = Math.hypot(s.root.position.x - p.x, s.root.position.z - p.z);
-            if (sd < 3.6) {
+            if (sd < 3.6 && visible(p.clone().add(new THREE.Vector3(0, 1.2, 0)),
+              s.root.position.clone().add(new THREE.Vector3(0, 1.2, 0)))) {
               enemies.applyDamage(s, 6, stateObj);
               u.cooldown = 1.6;
               break;
@@ -95,18 +97,7 @@ export function createSquad(scene, state, level) {
           }
         }
       } else if (u.role === 'engineer') {
-        const dx = keeperPos.x - 1.4 - p.x;
-        const dz = keeperPos.z + 0.6 - p.z;
-        const d = Math.hypot(dx, dz);
-        if (d > 1.4) {
-          const step = Math.min(5.5 * dt, d);
-          p.x += (dx / d) * step;
-          p.z += (dz / d) * step;
-          u.mesh.rotation.y = Math.atan2(dx, dz);
-        }
-
-        // Speeds up Keeper gate unlock channel
-        channelMult = 1.35;
+        if (Math.hypot(keeperPos.x - p.x, keeperPos.z - p.z) < 4) channelMult = 1.35;
 
         // Tops up Vanguard gas when nearby
         const pd = Math.hypot(playerPos.x - p.x, playerPos.z - p.z);

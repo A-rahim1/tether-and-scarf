@@ -2,8 +2,23 @@ import { POSTURES, PHASES } from '../core/state.js';
 
 /**
  * Mobile-first tactical HUD mounted inside #hud-root.
- * Includes mute toggle for Part 5 Web Audio API SFX.
+ * Presents live combat and Keeper orders.
  */
+
+const KEEPER_STATUS = {
+  following: 'Following',
+  blocked: 'Path blocked',
+  channeling: 'Channeling',
+  opening: 'Gate opening',
+  recovering: 'Recovering',
+  sheltered: 'Sheltered',
+  lookout: 'On lookout',
+};
+const ORDERS = {
+  committed: 'Guard the Keeper. A hit breaks the channel.',
+  'return-to-stall': 'Return to the stall to recall the Keeper.',
+  follow: 'Keeper following',
+};
 
 function injectHudStyles() {
   if (document.getElementById('hud-styles')) return;
@@ -149,6 +164,23 @@ function injectHudStyles() {
       border-color: #4de2f7;
       color: #fff;
     }
+    .hud-orders, .hud-hint {
+      align-self: center;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      border: 1px solid rgba(147, 164, 189, 0.35);
+      border-radius: 9px;
+      padding: 4px 8px;
+      background: rgba(12, 19, 31, 0.88);
+      color: #e3edf9;
+      font-size: 12px;
+      line-height: 1.25;
+      max-width: 100%;
+    }
+    .hud-orders[hidden], .hud-hint[hidden] { display: none; }
+    .hud-order-name { display: block; font-weight: 800; color: #ffd596; }
+    .hud-momentum { color: #ffd596; font-weight: 800; }
     .hud-toast {
       align-self: center;
       margin-top: 6px;
@@ -178,11 +210,24 @@ function injectHudStyles() {
     @media (pointer: coarse) {
       .hud-prep-btn { min-height: 48px; min-width: 48px; }
     }
+    @media (orientation: landscape) and (max-height: 420px) {
+      .hud-orders, .hud-hint, .hud-toast {
+        position: absolute;
+        left: 50%;
+        translate: -50% 0;
+      }
+      .hud-orders { top: max(88px, calc(env(safe-area-inset-top) + 78px)); }
+      .hud-hint, .hud-toast {
+        bottom: max(10px, env(safe-area-inset-bottom));
+        max-width: 44%;
+      }
+      .hud-toast { bottom: max(74px, calc(env(safe-area-inset-bottom) + 64px)); }
+    }
   `;
   document.head.appendChild(style);
 }
 
-export function createHud({ onPause, onToggleMute }) {
+export function createHud({ onPause, onToggleMute, onSelectPlacement }) {
   injectHudStyles();
   const hudRoot = document.getElementById('hud-root');
   hudRoot.innerHTML = '';
@@ -209,7 +254,8 @@ export function createHud({ onPause, onToggleMute }) {
       <div class="hud-card hud-center">
         <div class="hud-gate-title">GATE UNLOCK · <span id="hud-gate-txt">0%</span></div>
         <div class="hud-bar"><div class="hud-bar-fill fill-gate" id="hud-gate-bar"></div></div>
-        <div class="hud-sub" id="hud-sentinels-txt">Sentinels: 2</div>
+        <div class="hud-sub" id="hud-sentinels-txt">Threats: 1</div>
+        <div class="hud-sub hud-momentum" id="hud-combat" hidden></div>
         <div class="hud-sub hud-lock" id="hud-lock" hidden></div>
       </div>
 
@@ -222,7 +268,15 @@ export function createHud({ onPause, onToggleMute }) {
         </div>
       </div>
     </div>
-    <div class="hud-toast" id="hud-toast"></div>
+    <div class="hud-orders" id="hud-orders" hidden>
+      <div><span class="hud-order-name" id="hud-cover"></span><span id="hud-tradeoff"></span></div>
+      <button class="hud-prep-btn" id="hud-placement" type="button" aria-keyshortcuts="R">Change cover</button>
+    </div>
+    <div class="hud-hint" id="hud-hint" hidden>
+      <span id="hud-hint-text"></span>
+      <button class="hud-prep-btn" id="hud-dismiss" type="button" aria-label="Dismiss hint">×</button>
+    </div>
+    <div class="hud-toast" id="hud-toast" role="status"></div>
   `;
   hudRoot.appendChild(wrap);
 
@@ -240,11 +294,25 @@ export function createHud({ onPause, onToggleMute }) {
   const shardsTxt = wrap.querySelector('#hud-shards-txt');
   const muteBtn = wrap.querySelector('#hud-mute-btn');
   const prepBtn = wrap.querySelector('#hud-prep-btn');
+  const combat = wrap.querySelector('#hud-combat');
+  const orders = wrap.querySelector('#hud-orders');
+  const cover = wrap.querySelector('#hud-cover');
+  const tradeoff = wrap.querySelector('#hud-tradeoff');
+  const placementBtn = wrap.querySelector('#hud-placement');
+  const hint = wrap.querySelector('#hud-hint');
+  const hintText = wrap.querySelector('#hud-hint-text');
+  const dismiss = wrap.querySelector('#hud-dismiss');
   const toastEl = wrap.querySelector('#hud-toast');
   const touchPostureBtn = document.getElementById('btn-posture');
 
+  placementBtn.addEventListener('click', (event) => {
+    if (event.detail) placementBtn.blur();
+    onSelectPlacement?.();
+  });
+  dismiss.addEventListener('click', () => { hint.hidden = true; });
   prepBtn.addEventListener('click', () => onPause?.());
-  muteBtn.addEventListener('click', () => {
+  muteBtn.addEventListener('click', (event) => {
+    if (event.detail) muteBtn.blur();
     const isMuted = onToggleMute?.();
     muteBtn.textContent = isMuted ? 'MUTED' : 'SFX';
     muteBtn.setAttribute('aria-pressed', String(isMuted));
@@ -268,8 +336,19 @@ export function createHud({ onPause, onToggleMute }) {
     if (element.style.width !== width) element.style.width = width;
   }
 
+  function showOrder(order, label) {
+    showToast(order === 'hold' ? `Hold · ${label ?? 'here'}` : ORDERS[order], 1.4);
+  }
+
+  function showHint(message) {
+    setText(hintText, message);
+    hint.hidden = false;
+  }
+
   function reset() {
+    hint.hidden = true;
     toastTimer = 0;
+    setText(toastEl, '');
     toastEl.classList.remove('visible');
   }
 
@@ -292,16 +371,25 @@ export function createHud({ onPause, onToggleMute }) {
 
     setText(gateTxt, `${gatePct}%`);
     setMeter(gateBar, gatePct);
-    setText(sentinelsTxt, state.run.gateOpening > 0 ? 'Gate opening' : `Sentinels: ${aliveSentinels}`);
+    setText(sentinelsTxt, state.run.gateOpening > 0 ? 'Gate opening' : state.run.keeperStatus === 'channeling' ? 'Hits interrupt' : `Threats: ${aliveSentinels}`);
     setText(shardsTxt, state.supplyShards);
     lock.hidden = !offscreenLock;
     if (offscreenLock) setText(lock, `Lock ${offscreenLock}`);
 
     const isHold = state.run.posture === POSTURES.HOLD;
-    setText(posturePill, state.run.posture);
+    const { placementPreview: choice, keeperStatus } = state.run;
+    setText(posturePill, keeperStatus === 'to-cover' ? `To ${choice?.label ?? 'cover'}` : KEEPER_STATUS[keeperStatus]);
+    orders.hidden = !choice || state.run.keeperStatus === 'channeling' || state.run.gateProgress >= 1;
+    if (choice && !orders.hidden) {
+      setText(cover, choice.label);
+      setText(tradeoff, choice.tip);
+      placementBtn.hidden = isHold;
+    }
+    combat.hidden = !state.run.momentumReady && !state.run.combo;
+    if (!combat.hidden) setText(combat, state.run.momentumReady ? 'Momentum Crit ready' : `Strike ${state.run.combo}/3`);
     posturePill.classList.toggle('hold', isHold);
     if (touchPostureBtn) {
-      setText(touchPostureBtn, isHold ? 'GO (FOLLOW)' : 'HOLD');
+      setText(touchPostureBtn, isHold ? 'GO' : 'HOLD');
     }
 
     if (toastTimer > 0) {
@@ -312,5 +400,5 @@ export function createHud({ onPause, onToggleMute }) {
     }
   }
 
-  return { update, showToast, reset };
+  return { update, showToast, showOrder, showHint, reset };
 }

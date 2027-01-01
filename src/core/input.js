@@ -5,6 +5,7 @@ const ACTIONS = {
   KeyE: 'strike',
   KeyJ: 'strike',
   KeyQ: 'posture',
+  KeyR: 'placement',
 };
 const MOVEMENT = new Set(['KeyA', 'KeyD', 'KeyW', 'KeyS', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
 const BUFFER_MS = 150;
@@ -17,7 +18,7 @@ export function createInputController({
   now = () => performance.now(),
 } = {}) {
   const keys = new Set();
-  const queues = { grapple: [], strike: [], posture: [] };
+  const queues = { grapple: [], strike: [], posture: [], placement: [] };
   const bindings = new AbortController();
   const joyZone = doc.getElementById('joystick-zone');
   const joyKnob = doc.getElementById('joystick-knob');
@@ -32,15 +33,15 @@ export function createInputController({
   }
 
   function enqueue(action) {
-    queues[action].push({ timestamp: now(), aim: action === 'grapple' ? readMovement() : null });
+    queues[action].push({ timestamp: now(), aim: action === 'grapple' || action === 'strike' ? readMovement() : null });
   }
 
   listen(keyboard, 'keydown', (event) => {
     const { code, repeat, target } = event;
     const action = ACTIONS[code];
     if (!enabled || event.defaultPrevented || (!action && !MOVEMENT.has(code))) return;
-    if (target?.closest?.('button, input, select, textarea, [contenteditable]') &&
-        (code === 'Space' || !action)) return;
+    if (target?.closest?.('input, select, textarea, [contenteditable]') ||
+        (code === 'Space' && target?.closest?.('button'))) return;
     event.preventDefault();
     if (repeat || keys.has(code)) return;
     keys.add(code);
@@ -156,11 +157,14 @@ export function createInputController({
     }
 
     const grapple = take('grapple');
+    const strike = take('strike');
     return {
       ...movement,
       grapplePressed: Boolean(grapple),
       grappleAim: grapple?.aim,
-      strikePressed: Boolean(take('strike')),
+      strikePressed: Boolean(strike),
+      ...(strike && { strikeAim: strike.aim }),
+      ...(take('placement') && { placementPressed: true }),
       posturePressed: Boolean(take('posture')),
     };
   }

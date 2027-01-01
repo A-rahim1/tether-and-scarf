@@ -135,15 +135,16 @@ export function createAudio() {
     }
   }
 
-  function playHit(isWeak = false, isKilled = false) {
+  function playHit(kind, isKilled = false) {
     const c = ensureContext();
     if (!c) return;
     const now = c.currentTime;
 
     const osc = c.createOscillator();
     const g = c.createGain();
-    osc.type = isWeak ? 'triangle' : 'square';
-    osc.frequency.setValueAtTime(isWeak ? 180 : 130, now);
+    const isWeak = kind === 'weak';
+    osc.type = isWeak ? 'triangle' : kind === 'armored' ? 'square' : 'sine';
+    osc.frequency.setValueAtTime(isWeak ? 290 : kind === 'armored' ? 145 : 205, now);
     osc.frequency.exponentialRampToValueAtTime(isKilled ? 38 : 55, now + (isKilled ? 0.36 : 0.14));
     g.gain.setValueAtTime(isWeak ? 0.22 : 0.08, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + (isKilled ? 0.38 : 0.16));

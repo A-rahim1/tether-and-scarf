@@ -27,22 +27,7 @@ export function createInitialState(saved = null) {
       hasScout: saved?.upgrades?.hasScout ?? false,
       hasEngineer: saved?.upgrades?.hasEngineer ?? false,
     },
-    run: {
-      elapsed: 0,
-      gas: 100,
-      maxGas: 100,
-      blades: 4,
-      maxBlades: 4,
-      playerHp: 100,
-      maxPlayerHp: 100,
-      keeperHp: 100,
-      maxKeeperHp: 100,
-      posture: POSTURES.FOLLOW,
-      gateProgress: 0, // 0..1
-      gateOpening: 0,
-      sentinelsDefeated: 0,
-      outcome: null, // 'victory' | 'defeat' | null
-    },
+    run: newRun({ gasLevel: saved?.upgrades?.gasLevel ?? 1, bladeLevel: saved?.upgrades?.bladeLevel ?? 1 }),
     camera: {
       targetX: 0,
       targetY: 0,
@@ -81,10 +66,10 @@ export function togglePosture(state) {
   return state.run.posture;
 }
 
-export function resetRunState(state) {
-  const maxGas = 100 + (state.upgrades.gasLevel - 1) * 25;
-  const maxBlades = 4 + (state.upgrades.bladeLevel - 1) * 2;
-  state.run = {
+function newRun({ gasLevel, bladeLevel }) {
+  const maxGas = 100 + (gasLevel - 1) * 25;
+  const maxBlades = 4 + (bladeLevel - 1) * 2;
+  return {
     elapsed: 0,
     gas: maxGas,
     maxGas,
@@ -95,11 +80,23 @@ export function resetRunState(state) {
     keeperHp: 100,
     maxKeeperHp: 100,
     posture: POSTURES.FOLLOW,
+    holdId: null,
+    placementId: null,
+    placementPreview: null,
+    keeperStatus: 'following',
+    slamLesson: false,
+    hunterActive: false,
+    momentumReady: false,
+    combo: 0,
     gateProgress: 0,
     gateOpening: 0,
     sentinelsDefeated: 0,
     outcome: null,
   };
+}
+
+export function resetRunState(state) {
+  state.run = newRun(state.upgrades);
   Object.assign(state.camera, { targetX: 0, targetY: 0, targetZ: 0, shake: 0, tiltX: 0, tiltZ: 0 });
   state.hitStop = 0;
   emitStateChange(state, 'resetRun');

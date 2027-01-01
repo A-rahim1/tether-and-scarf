@@ -12,6 +12,10 @@ import { createSquad } from '../src/entities/squad.js';
 const arena = () => ({
   playerSpawn: new Vector3(), keeperSpawn: new Vector3(0, 0, 10),
   gatePos: new Vector3(), gateDoor: { position: new Vector3(0, 2.6, 0) },
+  enemySpawns: [
+    { id: 'sentinel-a', kind: 'sentinel', x: -5.4, z: -6.8, maxHp: 110, speed: 2.35, radius: 3.3 },
+    { id: 'sentinel-b', kind: 'sentinel', x: 5.8, z: -4.2, maxHp: 110, speed: 2.15, radius: 3.3 },
+  ],
   bounds: { minX: -20, maxX: 20, minZ: -20, maxZ: 20 }, obstacles: [],
 });
 
@@ -89,4 +93,34 @@ test('a lethal hit wins a tie with door completion', () => {
   assert.equal(settleRun(state), 'defeat');
   assert.equal(settleRun(state), null);
   assert.equal(state.run.outcome, 'defeat');
+});
+
+test('Hunter waits for the slam lesson and the bell order draws him to the Keeper', () => {
+  const state = createInitialState();
+  const scene = new Scene();
+  const level = arena();
+  level.enemySpawns[1] = {
+    id: 'hunter', kind: 'hunter', x: 8, z: 0, maxHp: 68, speed: 5.3,
+    radius: 2.6, windup: 0.62, damage: 14, delayed: true,
+  };
+  const enemies = createEnemies(scene, level);
+  const keeper = createKeeper(scene, level);
+  const [sentinel, hunter] = enemies.sentinels;
+  const player = new Vector3(8, 0, -5);
+  keeper.root.position.set(8, 0, 7);
+  state.run.holdId = 'bell';
+  enemies.update(player, keeper, [], state, 0, 1 / 60);
+  assert.equal(hunter.root.visible, false);
+  assert.equal(enemies.aliveCount(), 1);
+  sentinel.aiState = 'windup';
+  sentinel.timer = 0.01;
+  enemies.update(player, keeper, [], state, 1 / 60, 1 / 60);
+  assert.equal(state.run.slamLesson, true);
+  assert.equal(hunter.root.visible, true);
+  assert.ok(hunter.root.position.z > 0);
+  assert.equal(enemies.aliveCount(), 2);
+  enemies.reset();
+  resetRunState(state);
+  assert.equal(hunter.root.visible, false);
+  assert.equal(state.run.slamLesson, false);
 });

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
+import { createNavigation } from '../core/navigation.js';
 import { addCameraShake } from '../core/state.js';
 import { PALETTE } from '../core/renderer.js';
+import { canBeHit, isRear, resolveSwing } from './combat.js';
 import { createContactShadow } from './characterModels.js';
 
 /**
@@ -9,12 +11,7 @@ import { createContactShadow } from './characterModels.js';
  * - Attacks telegraph with an expanding red floor ring before slamming.
  */
 
-const SENTINEL_SPAWNS = [
-  { x: -5.4, z: -6.8, maxHp: 110, speed: 2.35 },
-  { x: 5.8, z: -4.2, maxHp: 110, speed: 2.15 },
-];
-
-export function createEnemies(scene, level) {
+export function createEnemies(scene, level, navigation = createNavigation(level)) {
   const sentinels = [];
 
   const armorMatBase = new THREE.MeshStandardMaterial({
@@ -36,13 +33,14 @@ export function createEnemies(scene, level) {
     flatShading: true,
   });
 
-  function spawnOne(cfg, index) {
+  function spawnOne(cfg) {
     const root = new THREE.Group();
     root.position.set(cfg.x, 0, cfg.z);
     scene.add(root);
     const visual = new THREE.Group();
     const contact = createContactShadow(root, 3.5, 2.72);
     root.add(visual);
+    if (cfg.kind === 'hunter') visual.scale.set(0.68, 0.62, 0.78);
 
     const armorMat = armorMatBase.clone();
     const weakMat = weakMatBase.clone();
@@ -99,6 +97,7 @@ export function createEnemies(scene, level) {
       weakMat
     );
     weakPoint.position.set(0, 3.65, -0.92);
+    weakPoint.visible = cfg.kind === 'sentinel';
     visual.add(weakPoint);
 
     // Red floor telegraph ring for slam attacks
@@ -111,7 +110,7 @@ export function createEnemies(scene, level) {
       depthWrite: false,
     });
     const telegraphRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.4, 3.1, 24),
+      new THREE.RingGeometry(cfg.radius - 0.27, cfg.radius, 28),
       telegraphMat
     );
     telegraphRing.rotation.x = -Math.PI / 2;
@@ -136,7 +135,13 @@ export function createEnemies(scene, level) {
     visual.add(hpFill);
 
     return {
-      id: `sentinel_${index}`,
+      id: cfg.id,
+      kind: cfg.kind,
+      cfg,
+      walker: navigation.createWalker(),
+      markTime: 0,
+      bodyPoint: new THREE.Vector3(),
+      danger: { id: cfg.id, x: cfg.x, z: cfg.z, radius: cfg.radius },
       root,
       armorMat,
       visual,
@@ -160,37 +165,66 @@ export function createEnemies(scene, level) {
       knockVel: new THREE.Vector3(),
       yaw: 0,
       anchor: {
-        id: `sentinel_${index}_weak`,
+        id: `${cfg.id}_weak`,
         type: 'weakpoint',
         position: new THREE.Vector3(),
-        isExposed(origin) {
-          const dx = origin.x - root.position.x;
-          const dz = origin.z - root.position.z;
-          return origin.y >= 4.3 || dx * Math.sin(root.rotation.y) + dz * Math.cos(root.rotation.y) < 0;
-        },
       },
     };
   }
 
-  function spawnAll() {
-    for (let i = 0; i < SENTINEL_SPAWNS.length; i++) {
-      sentinels.push(spawnOne(SENTINEL_SPAWNS[i], i));
-    }
+  for (const cfg of level.enemySpawns) {
+    const enemy = spawnOne(cfg);
+    enemy.anchor.isExposed = (origin) => canBeHit(enemy) && isRear(origin, enemy);
+    sentinels.push(enemy);
   }
-  spawnAll();
 
   function getWeakPointAnchors() {
     const anchors = [];
     for (const s of sentinels) {
-      if (!s.alive || s.aiState === 'dying') continue;
+      if (!canBeHit(s) || s.kind !== 'sentinel') continue;
       s.weakPoint.getWorldPosition(s.anchor.position);
       anchors.push(s.anchor);
     }
     return anchors;
   }
 
+  function getStrikeTargets(height) {
+    return sentinels.filter(canBeHit).map((enemy) => {
+      const { x, z } = enemy.root.position;
+      const ground = level.groundHeight?.(x, z) ?? 0;
+      const top = enemy.kind === 'hunter' ? 2.35 : 3.65;
+      enemy.bodyPoint.set(x, THREE.MathUtils.clamp(height, ground + 0.8, ground + top), z);
+      const weak = enemy.kind === 'sentinel' ? enemy.weakPoint.getWorldPosition(enemy.anchor.position) : null;
+      return { enemy, body: enemy.bodyPoint, weak };
+    });
+  }
+
+  function getDangers() {
+    return sentinels.filter(s => s.alive && s.aiState === 'windup').map((s) => {
+      s.danger.x = s.root.position.x;
+      s.danger.z = s.root.position.z;
+      return s.danger;
+    });
+  }
+
+  function markNearest(origin, visible) {
+    const eye = origin.clone().add(new THREE.Vector3(0, 1.6, 0));
+    let marked = null;
+    let nearest = 20;
+    for (const s of sentinels) {
+      if (!canBeHit(s) || s.kind !== 'sentinel' || s.markTime > 0) continue;
+      s.weakPoint.getWorldPosition(s.anchor.position);
+      const distance = eye.distanceTo(s.anchor.position);
+      if (distance >= nearest || !visible(eye, s.anchor.position)) continue;
+      nearest = distance;
+      marked = s;
+    }
+    if (marked) marked.markTime = 5;
+    return marked?.anchor.position;
+  }
+
   function applyDamage(s, amount, state, flash = 0.08) {
-    if (!s.alive || s.aiState === 'dying' || amount <= 0) return false;
+    if (!canBeHit(s) || amount <= 0) return false;
     s.hp = Math.max(0, s.hp - amount);
     s.hitFlash = flash;
     const ratio = Math.max(0.001, s.hp / s.maxHp);
@@ -198,69 +232,51 @@ export function createEnemies(scene, level) {
     s.hpFill.position.x = -(1 - ratio) * 0.98;
     if (s.hp > 0) return false;
 
+    if (s.kind === 'sentinel') state.run.slamLesson = true;
     s.aiState = 'dying';
     s.timer = 0.7;
     s.telegraphMat.opacity = 0;
     s.telegraphRing.visible = false;
     s.hpBg.visible = false;
     s.hpFill.visible = false;
-    state.run.sentinelsDefeated += 1;
+    if (s.kind === 'sentinel') state.run.sentinelsDefeated += 1;
     return true;
   }
 
-  function applyPlayerStrike(strikeHit, playerPos, state) {
-    if (!strikeHit || !strikeHit.active) return { hit: false, isWeak: false, killed: false };
-
-    let anyHit = false;
-    let hitWeak = false;
-    let killed = false;
-
-    for (const s of sentinels) {
-      if (!s.alive || s.aiState === 'dying') continue;
-
-      const dist = Math.hypot(
-        strikeHit.position.x - s.root.position.x,
-        strikeHit.position.z - s.root.position.z
-      );
-      if (dist > strikeHit.radius + 1.15) continue;
-
-      // Check if attack came from behind the Sentinel (weak point hit!)
-      const toPlayerX = playerPos.x - s.root.position.x;
-      const toPlayerZ = playerPos.z - s.root.position.z;
-      const fwdX = Math.sin(s.yaw);
-      const fwdZ = Math.cos(s.yaw);
-      const len = Math.max(0.001, Math.hypot(toPlayerX, toPlayerZ));
-      const dot = (toPlayerX * fwdX + toPlayerZ * fwdZ) / len;
-
-      const isBehind = dot < -0.15 || playerPos.y > 1.3;
-      const mult = isBehind ? 2.1 : 0.5;
-      const finalDamage = Math.round(strikeHit.damage * mult);
-
-      anyHit = true;
-      if (isBehind) hitWeak = true;
-
-      // Push Sentinel away slightly on Momentum Crit or rear hit
-      const push = isBehind ? 5.2 : 2.1;
-      s.knockVel.set((-toPlayerX / len) * push, 0, (-toPlayerZ / len) * push);
-
-      // Interrupt windup on heavy weak-point Momentum Crit
-      if (strikeHit.isCrit && isBehind && s.aiState === 'windup') {
-        s.aiState = 'recover';
-        s.timer = 1.0;
-        s.telegraphMat.opacity = 0;
-      }
-
-      if (applyDamage(s, finalDamage, state, 0.22)) killed = true;
-      if (isBehind || strikeHit.isCrit) state.hitStop = Math.max(state.hitStop, 0.05);
-      addCameraShake(state, isBehind || strikeHit.isCrit ? 0.6 : 0.28);
+  function applyPlayerStrike(swing, origin, state, visible) {
+    if (!swing || swing.age < swing.start || swing.age > swing.end) return [];
+    const targets = getStrikeTargets(origin.y);
+    const impacts = resolveSwing(swing, origin, targets, visible, state.upgrades.bladeLevel,
+      (s, damage, interrupted) => {
+        if (interrupted) {
+          if (s.kind === 'sentinel') state.run.slamLesson = true;
+          s.aiState = 'recover';
+          s.timer = 1.15;
+          s.telegraphMat.opacity = 0;
+          s.telegraphRing.visible = false;
+        }
+        if (s.aiState !== 'windup') {
+          s.knockVel.set(s.root.position.x - origin.x, 0, s.root.position.z - origin.z).setLength(2.1);
+        }
+        return applyDamage(s, damage, state, 0.18);
+      });
+    for (const impact of impacts) {
+      if (impact.kind === 'weak' || impact.momentum) state.hitStop = Math.max(state.hitStop, 0.05);
+      addCameraShake(state, impact.kind === 'weak' ? 0.56 : 0.25);
     }
-
-    return { hit: anyHit, isWeak: hitWeak, killed };
+    return impacts;
   }
 
   function update(playerPos, keeper, squadTargets, state, time, dt) {
     for (const s of sentinels) {
+      if (s.aiState === 'waiting' && state.run.slamLesson) {
+        s.alive = true;
+        s.root.visible = true;
+        s.aiState = 'chase';
+        state.run.hunterActive = true;
+      }
       if (!s.alive) continue;
+      s.markTime = Math.max(0, s.markTime - dt);
 
       // Keep HP bar facing camera roughly
       s.hpBg.rotation.set(0, 0, 0);
@@ -285,37 +301,33 @@ export function createEnemies(scene, level) {
         s.weakMat.emissiveIntensity = 4.0;
       } else {
         s.armorMat.color.setHex(0x455061);
-        s.weakMat.emissiveIntensity = s.aiState === 'recover' ? 3.2 : 1.9;
+        s.weakMat.emissiveIntensity = s.markTime > 0 ? 4 + Math.sin(time * 12) :
+          s.aiState === 'recover' ? 3.2 : 1.9;
       }
 
       // Decay knockback
-      s.root.position.addScaledVector(s.knockVel, dt);
+      const pushed = { x: s.root.position.x + s.knockVel.x * dt, z: s.root.position.z + s.knockVel.z * dt };
+      if (s.knockVel.lengthSq() > 0.001 && navigation.clear(s.root.position, pushed)) {
+        s.root.position.x = pushed.x;
+        s.root.position.z = pushed.z;
+      }
       s.knockVel.multiplyScalar(Math.exp(-8 * dt));
 
-      // Pick nearest priority target (Keeper while channeling draws threat)
+      // The bell patrol targets the Keeper until recalled. Channeling also draws attention.
       let targetPos = playerPos;
-      let targetKind = 'player';
-      let bestDist = Math.hypot(
-        playerPos.x - s.root.position.x,
-        playerPos.z - s.root.position.z
-      );
-
-      const keeperDist = Math.hypot(
-        keeper.getPosition().x - s.root.position.x,
-        keeper.getPosition().z - s.root.position.z
-      );
-      if (keeper.isChanneling() && keeperDist < bestDist + 2.5) {
-        targetPos = keeper.getPosition();
-        targetKind = 'keeper';
+      let bestDist = Math.hypot(playerPos.x - s.root.position.x, playerPos.z - s.root.position.z);
+      const keeperPos = keeper.getPosition();
+      const keeperDist = Math.hypot(keeperPos.x - s.root.position.x, keeperPos.z - s.root.position.z);
+      const bellPatrol = s.kind === 'hunter' && state.run.holdId === 'bell';
+      if (bellPatrol || (keeper.isChanneling() && keeperDist < bestDist + 4)) {
+        targetPos = keeperPos;
         bestDist = keeperDist;
       }
-
       for (const ally of squadTargets) {
-        const d = Math.hypot(ally.x - s.root.position.x, ally.z - s.root.position.z);
-        if (d < bestDist - 0.8) {
+        const distance = Math.hypot(ally.x - s.root.position.x, ally.z - s.root.position.z);
+        if (!bellPatrol && distance < bestDist - 0.8) {
           targetPos = ally;
-          targetKind = 'squad';
-          bestDist = d;
+          bestDist = distance;
         }
       }
 
@@ -332,30 +344,30 @@ export function createEnemies(scene, level) {
         s.yaw += diff * (1 - Math.exp(-3.4 * dt));
         s.root.rotation.y = s.yaw;
 
-        if (bestDist > 2.9) {
-          s.root.position.x += Math.sin(s.yaw) * s.speed * dt;
-          s.root.position.z += Math.cos(s.yaw) * s.speed * dt;
+        if (bestDist > s.cfg.radius - 0.35) {
+          s.walker.step(s.root.position, targetPos, s.speed, dt, [], s.cfg.radius - 0.53);
         } else {
           s.aiState = 'windup';
-          s.timer = 1.05;
+          s.timer = s.cfg.windup;
+          s.telegraphMat.opacity = 0.28;
         }
       } else if (s.aiState === 'windup') {
         s.timer -= dt;
-        const pct = 1 - Math.max(0, s.timer / 1.05);
+        const pct = 1 - Math.max(0, s.timer / s.cfg.windup);
         s.telegraphMat.opacity = 0.28 + pct * 0.55;
-        s.telegraphRing.scale.setScalar(0.45 + pct * 0.72);
 
         if (s.timer <= 0) {
           // Slam impact!
           s.telegraphMat.opacity = 0;
 
-          const slamRadius = 3.3;
+          if (s.kind === 'sentinel') state.run.slamLesson = true;
+          const slamRadius = s.cfg.radius;
           const pDist = Math.hypot(
             playerPos.x - s.root.position.x,
             playerPos.z - s.root.position.z
           );
-          if (pDist < slamRadius && playerPos.y < 1.2 && !state.run.outcome) {
-            state.run.playerHp = Math.max(0, state.run.playerHp - 18);
+          if (pDist < slamRadius && playerPos.y - (level.groundHeight?.(playerPos.x, playerPos.z) ?? 0) < 1.2 && !state.run.outcome) {
+            state.run.playerHp = Math.max(0, state.run.playerHp - s.cfg.damage);
             addCameraShake(state, 0.48);
           }
 
@@ -365,11 +377,11 @@ export function createEnemies(scene, level) {
           );
           if (kDist < slamRadius && state.run.keeperHp > 0) {
             addCameraShake(state, 0.48);
-            keeper.applyDamage(20, state);
+            keeper.applyDamage(s.cfg.damage + 2, state);
           }
 
           s.aiState = 'recover';
-          s.timer = 1.25;
+          s.timer = s.cfg.recovery;
         }
       } else if (s.aiState === 'recover') {
         s.timer -= dt;
@@ -395,7 +407,7 @@ export function createEnemies(scene, level) {
       s.gait.position.y = 1.9 + Math.abs(gait) * 0.09;
       s.legs[0].rotation.x = gait * 0.26;
       s.legs[1].rotation.x = -gait * 0.26;
-      const windup = s.aiState === 'windup' ? (1 - s.timer / 1.05) : 0;
+      const windup = s.aiState === 'windup' ? (1 - s.timer / s.cfg.windup) : 0;
       s.arms[0].rotation.x = -windup * 1.57 - gait * 0.32;
       s.arms[1].rotation.x = -windup * 1.57 + gait * 0.32;
       s.telegraphRing.visible = s.telegraphMat.opacity > 0;
@@ -403,13 +415,12 @@ export function createEnemies(scene, level) {
         // Project warning vertices onto the shallow steps without changing their footprint.
         const ring = s.telegraphRing;
         const points = ring.geometry.attributes.position;
-        const scale = ring.scale.x;
         const sin = Math.sin(s.yaw);
         const cos = Math.cos(s.yaw);
         for (let i = 0; i < points.count; i++) {
-          const localX = points.getX(i) * scale;
-          const localZ = -points.getY(i) * scale;
-          points.setZ(i, level.groundHeight(x + localX * cos + localZ * sin, z - localX * sin + localZ * cos) / scale);
+          const localX = points.getX(i);
+          const localZ = -points.getY(i);
+          points.setZ(i, level.groundHeight(x + localX * cos + localZ * sin, z - localX * sin + localZ * cos));
         }
         points.needsUpdate = true;
       }
@@ -423,15 +434,17 @@ export function createEnemies(scene, level) {
   }
 
   function reset() {
-    for (const [index, s] of sentinels.entries()) {
-      const spawn = SENTINEL_SPAWNS[index];
+    for (const s of sentinels) {
+      const spawn = s.cfg;
       s.root.position.set(spawn.x, 0, spawn.z);
       s.root.rotation.set(0, 0, 0);
-      s.root.visible = true;
+      s.root.visible = !spawn.delayed;
       s.yaw = 0;
       s.hp = s.maxHp;
-      s.alive = true;
-      s.aiState = 'chase';
+      s.alive = !spawn.delayed;
+      s.aiState = spawn.delayed ? 'waiting' : 'chase';
+      s.markTime = 0;
+      s.walker.reset();
       s.timer = 0;
       s.hitFlash = 0;
       s.knockVel.set(0, 0, 0);
@@ -452,6 +465,8 @@ export function createEnemies(scene, level) {
     }
   }
 
+  reset();
+
   function dispose() {
     const geometries = new Set();
     const materials = new Set([armorMatBase, coreMatBase, weakMatBase]);
@@ -471,6 +486,9 @@ export function createEnemies(scene, level) {
   return {
     sentinels,
     getWeakPointAnchors,
+    getStrikeTargets,
+    getDangers,
+    markNearest,
     applyPlayerStrike,
     applyDamage,
     update,
