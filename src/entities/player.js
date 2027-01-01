@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { createTargeting } from '../core/targeting.js';
 import { PALETTE } from '../core/renderer.js';
+import { createCharacterModel, createContactShadow, disposeMeshes } from './characterModels.js';
+import { createScarf } from './scarf.js';
 
 /**
  * Vanguard (Player) — red-scarf protector with 360° movement,
@@ -23,102 +25,13 @@ export function createPlayer(scene, level) {
   root.position.copy(level.playerSpawn);
   scene.add(root);
 
-  // Stylized low-poly Vanguard body
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
-
-  const cloakMat = new THREE.MeshStandardMaterial({
-    color: 0x2f3b4f,
-    roughness: 0.85,
-    flatShading: true,
-  });
-  const gearMat = new THREE.MeshStandardMaterial({
-    color: 0x1b212c,
-    roughness: 0.55,
-    metalness: 0.45,
-    flatShading: true,
-  });
-  const skinMat = new THREE.MeshStandardMaterial({
-    color: 0xe6c8b4,
-    roughness: 0.8,
-    flatShading: true,
-  });
-  const bladeMat = new THREE.MeshStandardMaterial({
-    color: 0xd9e6f2,
-    metalness: 0.85,
-    roughness: 0.2,
-    flatShading: true,
-  });
-  const scarfMat = new THREE.MeshStandardMaterial({
-    color: PALETTE.crimson,
-    emissive: 0x520b14,
-    emissiveIntensity: 0.45,
-    roughness: 0.55,
-    flatShading: true,
-  });
-
-  // Legs / lower stance
-  const legs = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 0.72, 6), gearMat);
-  legs.position.y = 0.36;
-  legs.castShadow = true;
-  bodyGroup.add(legs);
-
-  // Torso cloak
-  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.52, 0.82, 6), cloakMat);
-  torso.position.y = 1.04;
-  torso.castShadow = true;
-  bodyGroup.add(torso);
-
-  // Head
-  const head = new THREE.Mesh(new THREE.IcosahedronGeometry(0.28, 0), skinMat);
-  head.position.y = 1.66;
-  head.castShadow = true;
-  bodyGroup.add(head);
-
-  // Hair cap (dark contrast)
-  const hair = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.29, 0.22, 6), gearMat);
-  hair.position.set(0, 1.8, -0.02);
-  bodyGroup.add(hair);
-
-  // Scarf collar ring
-  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.1, 6, 10), scarfMat);
-  collar.rotation.x = Math.PI / 2;
-  collar.position.y = 1.4;
-  bodyGroup.add(collar);
-
-  // ODM gas pack on the back
-  const pack = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.34, 0.3), gearMat);
-  pack.position.set(0, 0.96, -0.36);
-  pack.castShadow = true;
-  bodyGroup.add(pack);
-
-  // Twin steel blades angled along sides
-  const leftBlade = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, 1.15), bladeMat);
-  leftBlade.position.set(-0.48, 0.98, 0.38);
-  leftBlade.rotation.x = -0.18;
-  bodyGroup.add(leftBlade);
-
-  const rightBlade = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, 1.15), bladeMat);
-  rightBlade.position.set(0.48, 0.98, 0.38);
-  rightBlade.rotation.x = -0.18;
-  bodyGroup.add(rightBlade);
-
-  // Dynamic multi-segment crimson scarf trail (in world space)
-  const SCARF_SEGMENTS = 9;
-  const scarfNodes = [];
-  const scarfMeshes = [];
-  for (let i = 0; i < SCARF_SEGMENTS; i++) {
-    const startPos = root.position.clone().add(new THREE.Vector3(0, 1.4, -0.25 - i * 0.22));
-    scarfNodes.push(startPos);
-
-    const t = i / (SCARF_SEGMENTS - 1);
-    const width = 0.26 * (1 - t * 0.45);
-    const seg = new THREE.Mesh(new THREE.BoxGeometry(width, 0.09, 0.32), scarfMat);
-    seg.position.copy(startPos);
-    seg.castShadow = true;
-    scene.add(seg);
-    scarfMeshes.push(seg);
-  }
+  const model = createCharacterModel('vanguard');
+  bodyGroup.add(model.root);
+  bodyGroup.rotation.y = Math.PI;
+  const scarf = createScarf(scene, model.collar);
+  const contact = createContactShadow(scene, 1.72, 1.46);
 
   // Glowing tether line during active grapple
   const tetherGeo = new THREE.BufferGeometry().setFromPoints([
@@ -179,16 +92,17 @@ export function createPlayer(scene, level) {
 
   const tmpDir = new THREE.Vector3();
   const tmpTarget = new THREE.Vector3();
-  const tmpNeck = new THREE.Vector3();
 
   const sightOrigin = new THREE.Vector3();
   const sightRay = new THREE.Raycaster();
   const sightHits = [];
-  const occluders = [];
+  const occluders = level.occluders ?? [];
   level.group?.updateMatrixWorld(true);
-  level.group?.traverse((object) => {
-    if (object.isMesh && !object.material.transparent) occluders.push(object);
-  });
+  if (!level.occluders) {
+    level.group?.traverse((object) => {
+      if (object.isMesh && !object.material.transparent) occluders.push(object);
+    });
+  }
   const targeting = createTargeting((origin, target) => {
     sightOrigin.copy(origin).y += 1;
     if (target.isExposed && !target.isExposed(sightOrigin)) return false;
@@ -222,55 +136,6 @@ export function createPlayer(scene, level) {
         const push = (minDist - dist) / dist;
         pos.x += dx * push;
         pos.z += dz * push;
-      }
-    }
-  }
-
-  function updateScarf(time, dt) {
-    // Anchor node 0 at the back of the Vanguard's collar
-    tmpNeck.set(
-      root.position.x - Math.sin(facingYaw) * 0.28,
-      root.position.y + 1.38,
-      root.position.z - Math.cos(facingYaw) * 0.28
-    );
-    scarfNodes[0].copy(tmpNeck);
-
-    const segDist = 0.24;
-    const speed = velocity.length();
-
-    for (let i = 1; i < SCARF_SEGMENTS; i++) {
-      const prev = scarfNodes[i - 1];
-      const curr = scarfNodes[i];
-
-      // Ambient storm breeze + gentle flutter
-      curr.x += (Math.sin(time * 7.2 + i * 0.9) * 0.8 + 0.55) * dt * (1 + i * 0.15);
-      curr.y += (Math.cos(time * 5.8 + i * 0.7) * 0.55 + (activeAnchor ? 0.8 : -0.35)) * dt;
-      curr.z += Math.sin(time * 4.5 + i * 0.6) * 0.5 * dt;
-
-      // Distance constraint keeps segments flowing smoothly like a ribbon
-      tmpDir.subVectors(curr, prev);
-      const d = tmpDir.length();
-      if (d > segDist) {
-        tmpDir.multiplyScalar(segDist / d);
-        curr.copy(prev).add(tmpDir);
-      }
-
-      // Never sink into the stone floor
-      if (curr.y < 0.18) curr.y = 0.18;
-    }
-
-    for (let i = 0; i < SCARF_SEGMENTS; i++) {
-      const mesh = scarfMeshes[i];
-      mesh.position.copy(scarfNodes[i]);
-      if (i > 0) {
-        mesh.lookAt(scarfNodes[i - 1]);
-      } else {
-        mesh.rotation.set(0, facingYaw, 0);
-      }
-      if (activeAnchor || speed > 6) {
-        mesh.scale.z = 1.18;
-      } else {
-        mesh.scale.z = 1.0;
       }
     }
   }
@@ -385,18 +250,6 @@ export function createPlayer(scene, level) {
         tmpDir.normalize();
         velocity.lerp(tmpTarget.copy(tmpDir).multiplyScalar(GRAPPLE_SPEED), 1 - Math.exp(-16 * dt));
         facingYaw = Math.atan2(velocity.x, velocity.z);
-
-        // Update tether cable vertices
-        const posArr = tetherGeo.attributes.position.array;
-        posArr[0] = root.position.x;
-        posArr[1] = root.position.y + 1.0;
-        posArr[2] = root.position.z;
-        posArr[3] = activeAnchor.position.x;
-        posArr[4] = activeAnchor.position.y;
-        posArr[5] = activeAnchor.position.z;
-        tetherGeo.attributes.position.needsUpdate = true;
-        tetherLine.visible = true;
-
       }
     } else {
       tetherLine.visible = false;
@@ -439,26 +292,34 @@ export function createPlayer(scene, level) {
     }
     resolveObstacles(root.position, level.bounds, level.obstacles);
 
-    // Subtle run bob & body lean
-    bodyGroup.rotation.y = facingYaw;
+    const ground = level.groundHeight?.(root.position.x, root.position.z) ?? 0;
     const hSpeed = Math.hypot(velocity.x, velocity.z);
-    if (root.position.y <= 0.02 && hSpeed > 0.5) {
-      bodyGroup.position.y = Math.abs(Math.sin(time * 13)) * 0.11;
-      bodyGroup.rotation.x = Math.min(0.2, hSpeed * 0.02);
-    } else {
-      bodyGroup.position.y = 0;
-      bodyGroup.rotation.x = activeAnchor ? 0.34 : 0;
+    bodyGroup.position.y = ground;
+    bodyGroup.rotation.y = facingYaw;
+    contact.position.set(root.position.x, ground + 0.018, root.position.z);
+    contact.material.uniforms.strength.value = 0.52 / (1 + root.position.y * 0.8);
+    model.pose(time, dt, hSpeed, {
+      airborne: root.position.y > 0.02,
+      tethered: Boolean(activeAnchor),
+      strike: Math.sin(Math.PI * strikeTimer / STRIKE_DURATION_SEC),
+    });
+    if (activeAnchor) {
+      const vertices = tetherGeo.attributes.position;
+      vertices.setXYZ(0, root.position.x, root.position.y + ground + 1, root.position.z);
+      vertices.setXYZ(1, activeAnchor.position.x, activeAnchor.position.y, activeAnchor.position.z);
+      vertices.needsUpdate = true;
+      tetherLine.visible = true;
     }
 
     // Fade slash arc
     if (strikeTimer > 0) {
-      strikeTimer -= dt;
+      strikeTimer = Math.max(0, strikeTimer - dt);
       slashMat.opacity = Math.max(0, strikeTimer / STRIKE_DURATION_SEC);
       slashMesh.rotation.z += dt * 18;
       if (strikeTimer <= 0) slashMesh.visible = false;
     }
 
-    updateScarf(time, dt);
+    scarf.update(time, dt, hSpeed, Boolean(activeAnchor), ground);
 
     // Camera follows the Vanguard smoothly
     state.camera.targetX = root.position.x;
@@ -492,20 +353,22 @@ export function createPlayer(scene, level) {
     tetherLine.visible = false;
     lockRing.visible = false;
     slashMesh.visible = false;
-    scarfNodes.forEach((node, i) => {
-      node.copy(root.position);
-      node.y += 1.38;
-      node.z += 0.28 + i * 0.24;
-    });
-    updateScarf(0, 0);
+    model.reset();
+    contact.position.set(root.position.x, 0.018, root.position.z);
+    contact.material.uniforms.strength.value = 0.52;
+    scarf.reset();
   }
 
   function dispose() {
     scene.remove(root);
     scene.remove(tetherLine);
     scene.remove(lockRing);
-    for (const seg of scarfMeshes) scene.remove(seg);
+    scene.remove(contact);
+    for (const object of [root, tetherLine, lockRing, contact]) disposeMeshes(object);
+    scarf.dispose();
   }
+
+  reset();
 
   return {
     root,

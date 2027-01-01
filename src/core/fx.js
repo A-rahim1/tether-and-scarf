@@ -1,89 +1,86 @@
 import * as THREE from 'three';
 
-/**
- * Lightweight 3D burst particles for blade sparks, weak-point crits,
- * and Sentinel stone crumble debris. Tuned for mobile performance.
- */
+export function createFxSystem(scene, capacity = 64) {
+  const geometry = new THREE.BoxGeometry(0.18, 0.18, 0.18);
+  const opacity = new THREE.InstancedBufferAttribute(new Float32Array(capacity), 1).setUsage(THREE.DynamicDrawUsage);
+  geometry.setAttribute('burstOpacity', opacity);
+  const material = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false });
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = 'attribute float burstOpacity; varying float vBurstOpacity;\n' +
+      shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvBurstOpacity = burstOpacity;');
+    shader.fragmentShader = 'varying float vBurstOpacity;\n' +
+      shader.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= vBurstOpacity;');
+  };
+  const mesh = new THREE.InstancedMesh(geometry, material, capacity);
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.frustumCulled = false;
+  mesh.count = 0;
+  scene.add(mesh);
 
-export function createFxSystem(scene) {
-  const bursts = [];
-  const cubeGeo = new THREE.BoxGeometry(0.18, 0.18, 0.18);
+  const slots = Array.from({ length: capacity }, () => ({
+    position: new THREE.Vector3(), velocity: new THREE.Vector3(),
+    life: 0, maxLife: 0, gravity: 0, scale: 1, color: new THREE.Color(),
+  }));
+  const transform = new THREE.Object3D();
 
   function spawnBurst(origin, {
-    color = 0xffffff,
-    count = 10,
-    speed = 7,
-    scale = 1,
-    life = 0.45,
-    gravity = 16,
+    color = 0xffffff, count = 10, speed = 7, scale = 1, life = 0.45, gravity = 16,
   } = {}) {
-    const mat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 1,
-    });
-
-    const batch = { remaining: count };
-    for (let i = 0; i < count; i++) {
-      const mesh = new THREE.Mesh(cubeGeo, mat);
-      mesh.position.copy(origin);
-      mesh.scale.setScalar(scale * (0.65 + Math.random() * 0.7));
-      scene.add(mesh);
-
+    for (const slot of slots) {
+      if (count <= 0) break;
+      if (slot.life > 0) continue;
+      count--;
       const angle = Math.random() * Math.PI * 2;
       const spd = speed * (0.45 + Math.random() * 0.75);
-      bursts.push({
-        mesh,
-        mat,
-        batch,
-        vx: Math.cos(angle) * spd,
-        vy: speed * (0.35 + Math.random() * 0.7),
-        vz: Math.sin(angle) * spd,
-        life,
-        maxLife: life,
-        gravity,
-      });
+      slot.velocity.set(Math.cos(angle) * spd, speed * (0.35 + Math.random() * 0.7), Math.sin(angle) * spd);
+      slot.position.copy(origin);
+      slot.life = slot.maxLife = life;
+      slot.gravity = gravity;
+      slot.scale = scale * (0.65 + Math.random() * 0.7);
+      slot.color.setHex(color);
     }
   }
 
   function update(dt) {
-    for (let i = bursts.length - 1; i >= 0; i--) {
-      const b = bursts[i];
-      b.life -= dt;
-      if (b.life <= 0) {
-        removeBurst(b);
-        bursts.splice(i, 1);
-        continue;
+    let count = 0;
+    for (const slot of slots) {
+      if (slot.life <= 0) continue;
+      slot.life -= dt;
+      if (slot.life <= 0) continue;
+      slot.velocity.y -= slot.gravity * dt;
+      slot.position.addScaledVector(slot.velocity, dt);
+      if (slot.position.y < 0.08) {
+        slot.position.y = 0.08;
+        slot.velocity.y *= -0.35;
       }
-
-      b.vy -= b.gravity * dt;
-      b.mesh.position.x += b.vx * dt;
-      b.mesh.position.y += b.vy * dt;
-      b.mesh.position.z += b.vz * dt;
-      if (b.mesh.position.y < 0.08) {
-        b.mesh.position.y = 0.08;
-        b.vy *= -0.35;
-      }
-
-      b.mesh.rotation.x += dt * 7;
-      b.mesh.rotation.y += dt * 5;
-      b.mat.opacity = Math.max(0, b.life / b.maxLife);
+      transform.position.copy(slot.position);
+      transform.scale.setScalar(slot.scale);
+      const age = slot.maxLife - slot.life;
+      transform.rotation.set(age * 7, age * 5, 0);
+      transform.updateMatrix();
+      mesh.setMatrixAt(count, transform.matrix);
+      mesh.setColorAt(count, slot.color);
+      opacity.setX(count, slot.life / slot.maxLife);
+      count++;
+    }
+    mesh.count = count;
+    if (count > 0) {
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.instanceColor.needsUpdate = true;
+      opacity.needsUpdate = true;
     }
   }
 
-  function removeBurst(burst) {
-    scene.remove(burst.mesh);
-    if (--burst.batch.remaining === 0) burst.mat.dispose();
-  }
-
   function reset() {
-    for (const burst of bursts) removeBurst(burst);
-    bursts.length = 0;
+    for (const slot of slots) slot.life = 0;
+    mesh.count = 0;
   }
 
   function dispose() {
-    reset();
-    cubeGeo.dispose();
+    scene.remove(mesh);
+    mesh.dispose();
+    geometry.dispose();
+    material.dispose();
   }
 
   return { spawnBurst, update, reset, dispose };

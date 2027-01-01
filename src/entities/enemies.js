@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { addCameraShake } from '../core/state.js';
 import { PALETTE } from '../core/renderer.js';
+import { createContactShadow } from './characterModels.js';
 
 /**
  * Towering armored Stone Sentinels (subtle AoT energy).
@@ -39,51 +40,58 @@ export function createEnemies(scene, level) {
     const root = new THREE.Group();
     root.position.set(cfg.x, 0, cfg.z);
     scene.add(root);
+    const visual = new THREE.Group();
+    const contact = createContactShadow(root, 3.5, 2.72);
+    root.add(visual);
 
     const armorMat = armorMatBase.clone();
     const weakMat = weakMatBase.clone();
 
-    // Towering low-poly Stone Sentinel proportions
-    const legs = new THREE.Mesh(
-      new THREE.BoxGeometry(1.55, 1.8, 1.15),
-      coreMatBase
-    );
-    legs.position.y = 0.9;
-    legs.castShadow = true;
-    root.add(legs);
+    const gait = new THREE.Group();
+    gait.position.y = 1.9;
+    visual.add(gait);
+    const legs = [];
+    const arms = [];
+    function part(parent, geometry, material, x, y, z) {
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.position.set(x, y, z);
+      mesh.castShadow = true;
+      parent.add(mesh);
+      return mesh;
+    }
+    const legGeo = new THREE.BoxGeometry(0.65, 1.58, 0.79);
+    const footGeo = new THREE.BoxGeometry(0.76, 0.34, 1.11);
+    const armGeo = new THREE.DodecahedronGeometry(0.67);
+    for (const side of [-1, 1]) {
+      const leg = new THREE.Group();
+      leg.position.x = side * 0.48;
+      gait.add(leg);
+      part(leg, legGeo, coreMatBase, 0, -0.88, 0);
+      part(leg, footGeo, armorMat, 0, -1.72, 0.18);
+      legs.push(leg);
 
-    const torso = new THREE.Mesh(
-      new THREE.BoxGeometry(2.15, 2.2, 1.45),
-      armorMat
-    );
-    torso.position.y = 2.75;
-    torso.castShadow = true;
-    root.add(torso);
-
-    const shoulders = new THREE.Mesh(
-      new THREE.BoxGeometry(2.85, 0.72, 1.25),
-      armorMat
-    );
-    shoulders.position.y = 3.55;
-    shoulders.castShadow = true;
-    root.add(shoulders);
-
-    const head = new THREE.Mesh(
-      new THREE.BoxGeometry(0.95, 0.9, 0.9),
-      coreMatBase
-    );
-    head.position.set(0, 4.18, 0.12);
-    head.castShadow = true;
-    root.add(head);
+      const arm = new THREE.Group();
+      arm.position.set(side * 1.18, 3.53, 0);
+      visual.add(arm);
+      const pauldron = part(arm, armGeo, armorMat, 0, -0.02, 0);
+      pauldron.scale.set(1.16, 0.75, 1);
+      const fist = part(arm, armGeo, armorMat, side * 0.18, -0.96, 0.16);
+      fist.scale.set(0.8, 1.08, 0.91);
+      arms.push(arm);
+    }
+    const torso = part(visual, new THREE.CylinderGeometry(1.19, 0.82, 2.05, 5), armorMat, 0, 2.68, 0);
+    torso.scale.z = 0.67;
+    part(visual, new THREE.BoxGeometry(1.47, 0.13, 0.92), coreMatBase, 0, 2.96, 0.25);
+    part(visual, new THREE.BoxGeometry(0.95, 0.9, 0.9), coreMatBase, 0, 4.18, 0.12);
 
     // Subtle glowing amber eyes (front indicator)
     const eyeMat = new THREE.MeshBasicMaterial({ color: PALETTE.flameAmber });
     const leftEye = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.1, 0.1), eyeMat);
     leftEye.position.set(-0.22, 4.22, 0.56);
-    root.add(leftEye);
+    visual.add(leftEye);
     const rightEye = leftEye.clone();
     rightEye.position.x = 0.22;
-    root.add(rightEye);
+    visual.add(rightEye);
 
     // Glowing rear weak point (nape/back crystal)
     const weakPoint = new THREE.Mesh(
@@ -91,7 +99,7 @@ export function createEnemies(scene, level) {
       weakMat
     );
     weakPoint.position.set(0, 3.65, -0.92);
-    root.add(weakPoint);
+    visual.add(weakPoint);
 
     // Red floor telegraph ring for slam attacks
     const telegraphMat = new THREE.MeshBasicMaterial({
@@ -99,13 +107,16 @@ export function createEnemies(scene, level) {
       side: THREE.DoubleSide,
       transparent: true,
       opacity: 0,
+      toneMapped: false,
+      depthWrite: false,
     });
     const telegraphRing = new THREE.Mesh(
       new THREE.RingGeometry(0.4, 3.1, 24),
       telegraphMat
     );
     telegraphRing.rotation.x = -Math.PI / 2;
-    telegraphRing.position.y = 0.11;
+    telegraphRing.position.y = 0.038;
+    telegraphRing.visible = false;
     root.add(telegraphRing);
 
     // Diegetic overhead HP bar
@@ -114,7 +125,7 @@ export function createEnemies(scene, level) {
       new THREE.MeshBasicMaterial({ color: 0x0f1724, side: THREE.DoubleSide })
     );
     hpBg.position.y = 5.15;
-    root.add(hpBg);
+    visual.add(hpBg);
 
     const hpFillMat = new THREE.MeshBasicMaterial({
       color: PALETTE.crimson,
@@ -122,12 +133,17 @@ export function createEnemies(scene, level) {
     });
     const hpFill = new THREE.Mesh(new THREE.PlaneGeometry(1.96, 0.12), hpFillMat);
     hpFill.position.set(0, 5.15, 0.02);
-    root.add(hpFill);
+    visual.add(hpFill);
 
     return {
       id: `sentinel_${index}`,
       root,
       armorMat,
+      visual,
+      contact,
+      gait,
+      legs,
+      arms,
       weakMat,
       weakPoint,
       telegraphRing,
@@ -185,6 +201,7 @@ export function createEnemies(scene, level) {
     s.aiState = 'dying';
     s.timer = 0.7;
     s.telegraphMat.opacity = 0;
+    s.telegraphRing.visible = false;
     s.hpBg.visible = false;
     s.hpFill.visible = false;
     state.run.sentinelsDefeated += 1;
@@ -302,6 +319,8 @@ export function createEnemies(scene, level) {
         }
       }
 
+      const startX = s.root.position.x;
+      const startZ = s.root.position.z;
       if (s.aiState === 'chase') {
         s.telegraphMat.opacity = 0;
         const dx = targetPos.x - s.root.position.x;
@@ -368,6 +387,32 @@ export function createEnemies(scene, level) {
         level.bounds.minZ + 0.8,
         Math.min(level.bounds.maxZ - 0.8, s.root.position.z)
       );
+      const { x, z } = s.root.position;
+      const ground = level.groundHeight?.(x, z) ?? 0;
+      s.visual.position.y = ground;
+      s.contact.position.y = ground + 0.018;
+      const gait = Math.hypot(startX - x, startZ - z) > 0.0001 ? Math.sin(time * 6.4) : 0;
+      s.gait.position.y = 1.9 + Math.abs(gait) * 0.09;
+      s.legs[0].rotation.x = gait * 0.26;
+      s.legs[1].rotation.x = -gait * 0.26;
+      const windup = s.aiState === 'windup' ? (1 - s.timer / 1.05) : 0;
+      s.arms[0].rotation.x = -windup * 1.57 - gait * 0.32;
+      s.arms[1].rotation.x = -windup * 1.57 + gait * 0.32;
+      s.telegraphRing.visible = s.telegraphMat.opacity > 0;
+      if (s.telegraphRing.visible && level.groundHeight) {
+        // Project warning vertices onto the shallow steps without changing their footprint.
+        const ring = s.telegraphRing;
+        const points = ring.geometry.attributes.position;
+        const scale = ring.scale.x;
+        const sin = Math.sin(s.yaw);
+        const cos = Math.cos(s.yaw);
+        for (let i = 0; i < points.count; i++) {
+          const localX = points.getX(i) * scale;
+          const localZ = -points.getY(i) * scale;
+          points.setZ(i, level.groundHeight(x + localX * cos + localZ * sin, z - localX * sin + localZ * cos) / scale);
+        }
+        points.needsUpdate = true;
+      }
     }
   }
 
@@ -395,6 +440,11 @@ export function createEnemies(scene, level) {
       s.weakPoint.rotation.y = 0;
       s.telegraphMat.opacity = 0;
       s.telegraphRing.scale.setScalar(1);
+      s.telegraphRing.visible = false;
+      s.visual.position.y = 0;
+      s.contact.position.y = 0.018;
+      s.gait.position.y = 1.9;
+      for (const limb of [...s.legs, ...s.arms]) limb.rotation.x = 0;
       s.hpBg.visible = true;
       s.hpFill.visible = true;
       s.hpFill.scale.x = 1;

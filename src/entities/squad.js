@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { POSTURES } from '../core/state.js';
 import { PALETTE } from '../core/renderer.js';
+import { createCharacterModel, createContactShadow, disposeMeshes } from './characterModels.js';
 
 /**
  * Optional tactical squad companions unlocked via Prep upgrades:
@@ -12,51 +13,46 @@ import { PALETTE } from '../core/renderer.js';
 export function createSquad(scene, state, level) {
   const units = [];
 
-  function makeUnitMesh(color, accentColor) {
-    const g = new THREE.Group();
-    const body = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.28, 0.4, 1.15, 6),
-      new THREE.MeshStandardMaterial({
-        color,
-        roughness: 0.86,
-        flatShading: true,
-      })
-    );
-    body.position.y = 0.58;
-    body.castShadow = true;
-    g.add(body);
-
-    const head = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(0.24, 0),
-      new THREE.MeshStandardMaterial({ color: 0xe3c6b2, roughness: 0.8, flatShading: true })
-    );
-    head.position.y = 1.38;
-    g.add(head);
-
-    const badge = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.18, 0),
-      new THREE.MeshBasicMaterial({ color: accentColor })
-    );
-    badge.position.y = 1.92;
-    g.add(badge);
-
-    scene.add(g);
-    return g;
+  const roster = new Map();
+  function makeUnit(role, accentColor) {
+    const mesh = new THREE.Group();
+    const model = createCharacterModel(role);
+    const contact = createContactShadow(mesh, 1.45, 1.28);
+    const badge = new THREE.Mesh(new THREE.OctahedronGeometry(0.12), new THREE.MeshBasicMaterial({ color: accentColor }));
+    model.root.add(badge);
+    mesh.add(model.root);
+    return { role, mesh, model, contact, badge, cooldown: 0 };
   }
 
   function rebuildFromUpgrades() {
-    dispose();
-
-    if (state.upgrades.hasScout) {
-      const mesh = makeUnitMesh(0x3a615f, 0x62f2c5);
-      mesh.position.set(level.playerSpawn.x + 2.2, 0, level.playerSpawn.z + 1.0);
-      units.push({ role: 'scout', mesh, cooldown: 0 });
-    }
-
-    if (state.upgrades.hasEngineer) {
-      const mesh = makeUnitMesh(0x5c4f3a, PALETTE.flameAmber);
-      mesh.position.set(level.keeperSpawn.x - 1.5, 0, level.keeperSpawn.z + 0.5);
-      units.push({ role: 'engineer', mesh, cooldown: 0 });
+    units.length = 0;
+    for (const [role, owned, position, x, z, color] of [
+      ['scout', state.upgrades.hasScout, level.playerSpawn, 2.2, 1, 0x62f2c5],
+      ['engineer', state.upgrades.hasEngineer, level.keeperSpawn, -1.5, 0.5, PALETTE.flameAmber],
+    ]) {
+      if (!owned) {
+        const unit = roster.get(role);
+        if (unit) {
+          scene.remove(unit.mesh);
+          disposeMeshes(unit.mesh);
+          roster.delete(role);
+        }
+        continue;
+      }
+      if (!roster.has(role)) {
+        const unit = makeUnit(role, color);
+        roster.set(role, unit);
+        scene.add(unit.mesh);
+      }
+      const unit = roster.get(role);
+      unit.mesh.position.set(position.x + x, 0, position.z + z);
+      unit.mesh.rotation.y = 0;
+      unit.model.root.position.y = 0;
+      unit.contact.position.y = 0.018;
+      unit.badge.position.y = 1.92;
+      unit.cooldown = 0;
+      unit.model.reset();
+      units.push(unit);
     }
   }
 
@@ -68,6 +64,8 @@ export function createSquad(scene, state, level) {
 
     for (const u of units) {
       const p = u.mesh.position;
+      const startX = p.x;
+      const startZ = p.z;
 
       if (u.role === 'scout') {
         const anchorTarget =
@@ -117,21 +115,22 @@ export function createSquad(scene, state, level) {
         }
       }
 
-      // Subtle bob
-      u.mesh.children[2].position.y = 1.9 + Math.sin(time * 4 + units.indexOf(u)) * 0.08;
+      const ground = level.groundHeight?.(p.x, p.z) ?? 0;
+      u.model.root.position.y = ground;
+      u.contact.position.y = ground + 0.018;
+      u.model.pose(time, dt, Math.hypot(p.x - startX, p.z - startZ) / Math.max(dt, 0.001));
+      u.badge.position.y = 1.98 + Math.sin(time * 4) * 0.08;
     }
 
     return { channelMult, aggroTargets };
   }
 
   function dispose() {
-    for (const u of units) {
-      scene.remove(u.mesh);
-      for (const part of u.mesh.children) {
-        part.geometry.dispose();
-        part.material.dispose();
-      }
+    for (const unit of roster.values()) {
+      scene.remove(unit.mesh);
+      disposeMeshes(unit.mesh);
     }
+    roster.clear();
     units.length = 0;
   }
 
