@@ -1,5 +1,6 @@
-import { createSaveService } from './saveService.js';
-import { canDeploy, commitDecision, createCheckpoint, equip, recordOutcome } from './campaign.js';
+import { createCampaignSaveService, createSaveService, normalizeSave } from './saveService.js';
+import { canDeploy, changePlayableSave, commitDecision, createCheckpoint, equip, playableSave, recordOutcome } from './campaign.js';
+import { CAMPAIGN_VERSION, normalizeCampaignSave } from './saveMigration.js';
 import { createI18n } from './i18n.js';
 import { createMissionOwner } from './mission.js';
 import { createSimulation } from './simulation.js';
@@ -11,17 +12,10 @@ import { createPauseMenu } from '../ui/pause.js';
 import { createDialogue } from '../ui/dialogue.js';
 import { renderChoice } from '../ui/choices.js';
 
-export function selectSession(search, liveStorage = createSaveService()) {
-  if (search.get('rework') !== '2') return { campaign: legacyMission, storage: liveStorage };
-
-  // Use the same save rules with a fresh store for each page load.
-  const data = new Map();
-  const storage = createSaveService(() => ({
-    getItem: (key) => data.get(key) ?? null,
-    setItem: (key, value) => data.set(key, value),
-    removeItem: (key) => data.delete(key),
-  }));
-  return { campaign: legacyMission, storage };
+export function selectSession(search, browserStorage) {
+  const isRework = search.get('rework') === '2';
+  const storage = isRework ? createCampaignSaveService(browserStorage) : createSaveService(browserStorage);
+  return { campaign: legacyMission, storage, isRework };
 }
 
 export function createSession({
@@ -29,12 +23,13 @@ export function createSession({
   state, view, audio, fx, input, invalidate,
 }) {
   const loaded = storage.read();
-  let save = loaded.save;
+  let sessionSave = loaded.save;
+  let save = playableSave(sessionSave);
   let sessionNotice = loaded.error === 'saveBlocked' ? 'saveSession' : loaded.error;
   let saveError;
   let selected = save.checkpoint;
   let reward = 0;
-  let pendingOutcome = false;
+  let pendingOutcome = null;
   const i18n = createI18n(save.language);
   const { t } = i18n;
   const owner = createMissionOwner(view.scene, state, campaign);
@@ -45,15 +40,19 @@ export function createSession({
   }
 
   function saveChange(change) {
+    const update = (current) => changePlayableSave(current, change);
     if (sessionNotice) {
-      save = change(save) ?? save;
+      const next = update(sessionSave);
+      if (next) sessionSave = next.version === CAMPAIGN_VERSION ? normalizeCampaignSave(next) : normalizeSave(next);
+      save = playableSave(sessionSave);
       saveError = null;
       return true;
     }
-    const result = storage.write(change);
+    const result = storage.write(update);
     saveError = result.error;
     if (result.error) return false;
-    save = result.save;
+    sessionSave = result.save;
+    save = playableSave(sessionSave);
     return true;
   }
 
@@ -134,7 +133,7 @@ export function createSession({
     hud.reset();
     fx.reset();
     reward = 0;
-    pendingOutcome = false;
+    pendingOutcome = null;
     const { level } = mission;
     const deployment = campaign.prepareDeployment(mission, state, save.decisions, withOpening);
     view.setTreatment(lighting ?? deployment.treatment);
@@ -163,20 +162,24 @@ export function createSession({
   }
 
   function saveOutcome() {
-    const chapter = owner.current.level.meta.id;
-    const won = state.run.outcome === 'victory';
+    const { chapter, won, defeated, id } = pendingOutcome;
     let payout = 0;
-    pendingOutcome = !saveChange((current) => {
-      const result = recordOutcome(current, chapter, won, state.run.sentinelsDefeated);
+    const saved = saveChange((current) => {
+      const result = recordOutcome(current, chapter, won, defeated, id);
       payout = result?.reward ?? 0;
       return result?.save;
     });
-    reward = pendingOutcome ? 0 : payout;
+    if (saved) pendingOutcome = null;
+    reward = saved ? payout : 0;
   }
 
   function enterDebrief(mission) {
-    saveOutcome();
     const won = state.run.outcome === 'victory';
+    pendingOutcome = {
+      chapter: mission.level.meta.id, won, defeated: state.run.sentinelsDefeated,
+      id: crypto.getRandomValues(new Uint32Array(4)).join('-'),
+    };
+    saveOutcome();
     audio.playOutcome(won);
     if (won) {
       playText(mission, mission.level.meta.story.closing, () => showPhase(PHASES.DEBRIEF));
@@ -241,7 +244,8 @@ export function createSession({
       const result = storage.reset();
       saveError = result.error;
       if (result.save) {
-        save = result.save;
+        sessionSave = result.save;
+        save = playableSave(sessionSave);
         sessionNotice = null;
         selected = save.checkpoint;
         applySettings();
