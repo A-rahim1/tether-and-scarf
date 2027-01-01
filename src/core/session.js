@@ -20,7 +20,7 @@ export function selectSession(search, browserStorage) {
 
 export function createSession({
   root, touchRoot, storage, campaign, lighting, isTouch,
-  state, view, audio, fx, input, invalidate,
+  state, view, audio, fx, input, invalidate, loadPlayerModel,
 }) {
   const loaded = storage.read();
   let sessionSave = loaded.save;
@@ -33,6 +33,7 @@ export function createSession({
   const i18n = createI18n(save.language);
   const { t } = i18n;
   const owner = createMissionOwner(view.scene, state, campaign);
+  let loading = null;
 
   function notice() {
     const key = saveError ?? sessionNotice;
@@ -88,7 +89,7 @@ export function createSession({
 
   function renderPhase() {
     overlays.sync(state, save, state.phase === PHASES.DEBRIEF ? owner.current.level.meta.id : selected,
-      reward, pendingOutcome);
+      reward, pendingOutcome, loading?.failed);
     pauseMenu.sync(state.phase === PHASES.PAUSE);
     updateHud();
   }
@@ -128,7 +129,31 @@ export function createSession({
     const checkpoint = createCheckpoint(save, chapter);
     if (!checkpoint) return;
     audio.playUiClick();
-    const mission = owner.start(checkpoint);
+    if (!loadPlayerModel) {
+      startDeployment(checkpoint, withOpening);
+      return;
+    }
+
+    const request = { chapter, withOpening, failed: false };
+    loading = request;
+    showPhase(PHASES.LOADING);
+    loadPlayerModel().then((model) => {
+      if (loading !== request) {
+        model.dispose();
+        return;
+      }
+      loading = null;
+      startDeployment(checkpoint, withOpening, model);
+    }, (error) => {
+      if (loading !== request) return;
+      console.warn('Vanguard assets failed to load', error);
+      request.failed = true;
+      renderPhase();
+    });
+  }
+
+  function startDeployment(checkpoint, withOpening, model) {
+    const mission = owner.start(checkpoint, model);
     dialogue.reset();
     hud.reset();
     fx.reset();
@@ -154,6 +179,7 @@ export function createSession({
   }
 
   function openPrep() {
+    loading = null;
     selected = save.checkpoint;
     owner.dispose();
     dialogue.reset();
@@ -236,6 +262,7 @@ export function createSession({
       renderPhase();
     },
     prep: openPrep,
+    retryLoad: () => { if (loading?.failed) deploy(loading.chapter, loading.withOpening); },
     retry: () => deploy(owner.current.level.meta.id, false),
     retrySave: () => { if (pendingOutcome) saveOutcome(); renderPhase(); },
     replay: () => replayExchange(PHASES.DEBRIEF),

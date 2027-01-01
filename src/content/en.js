@@ -53,6 +53,8 @@ export default {
   "retry": "Retry",
   "nextChapter": "Prepare next chapter",
   "saveRetry": "Retry save",
+  "vanguardLoading": "Loading Vanguard…",
+  "vanguardLoadFailed": "Vanguard could not load.",
   "saveFuture": "This save belongs to a newer version. Progress here lasts for this session. Open the newer version to use your saved progress.",
   "saveMalformed": "This save could not be read. You can play for this session or confirm Reset in prep to start fresh.",
   "saveBlocked": "Storage is unavailable. Check your browser’s storage settings and try again.",

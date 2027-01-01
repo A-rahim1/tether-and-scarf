@@ -7,6 +7,7 @@
 export const PHASES = Object.freeze({
   LANGUAGE: 'language',
   PREP: 'prep',
+  LOADING: 'loading',
   NARRATIVE: 'narrative',
   EXECUTE: 'execute',
   PAUSE: 'pause',

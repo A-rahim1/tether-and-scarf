@@ -3,7 +3,7 @@ import { createNavigation } from '../core/navigation.js';
 import { addCameraShake } from '../core/state.js';
 import { PALETTE } from '../core/renderer.js';
 import { canBeHit, isRear, resolveSwing } from './combat.js';
-import { createContactShadow } from './characterModels.js';
+import { createContactShadow } from './contactShadow.js';
 
 /**
  * Towering armored Stone Sentinels (subtle AoT energy).

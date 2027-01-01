@@ -23,6 +23,7 @@ export function createScarf(scene, collar) {
   geometry.setIndex(indices);
   const material = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, toneMapped: false });
   const ribbon = new THREE.Mesh(geometry, material);
+  ribbon.name = 'vanguard_scarf';
   ribbon.frustumCulled = false;
   scene.add(ribbon);
 
@@ -33,10 +34,11 @@ export function createScarf(scene, collar) {
   const widthAxis = new THREE.Vector3();
   const side = new THREE.Vector3();
   const facing = new THREE.Quaternion();
+  const scale = new THREE.Vector3();
 
   function syncAnchor() {
-    collar.getWorldPosition(neck);
-    collar.getWorldQuaternion(facing);
+    collar.updateWorldMatrix(true, false);
+    collar.matrixWorld.decompose(neck, facing, scale);
     back.set(0, 0, -1).applyQuaternion(facing);
     side.set(1, 0, 0).applyQuaternion(facing);
   }
@@ -57,11 +59,12 @@ export function createScarf(scene, collar) {
     vertices.needsUpdate = true;
   }
 
-  function reset() {
+  function reset(floor = 0) {
     syncAnchor();
     nodes.forEach((node, i) => {
       node.copy(neck).addScaledVector(back, SPACING * i * 0.62);
       node.y -= SPACING * i * 0.70;
+      if (i > 0) node.y = Math.max(floor + 0.12, node.y);
     });
     writeRibbon(0);
   }
