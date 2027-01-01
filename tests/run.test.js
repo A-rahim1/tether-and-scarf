@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Scene, Vector3 } from 'three';
+import { createMissionOwner } from '../src/core/mission.js';
 import {
   advanceRunClock, createInitialState, GATE_OPEN_SECONDS,
   PHASES, resetRunState, setPhase, settleRun,
@@ -123,4 +124,24 @@ test('Hunter waits for the slam lesson and the bell order draws him to the Keepe
   resetRunState(state);
   assert.equal(hunter.root.visible, false);
   assert.equal(state.run.slamLesson, false);
+});
+
+test('ten chapter switches retain only the active chapter scene and release it on exit', () => {
+  const scene = new Scene();
+  const owner = createMissionOwner(scene, createInitialState());
+  const upgrades = { gasLevel: 1, bladeLevel: 1, hasScout: true, hasEngineer: false };
+  const chapterCounts = new Map();
+  for (let index = 0; index < 10; index++) {
+    const chapter = index % 3 + 1;
+    const previous = owner.current;
+    const mission = owner.start({ chapter, upgrades });
+    assert.equal(mission.level.group.parent, scene);
+    if (previous) assert.equal(previous.level.group.parent, null);
+    let count = 0;
+    scene.traverse(() => count++);
+    if (!chapterCounts.has(chapter)) chapterCounts.set(chapter, count);
+    assert.equal(count, chapterCounts.get(chapter));
+  }
+  owner.dispose();
+  assert.equal(scene.children.length, 0);
 });

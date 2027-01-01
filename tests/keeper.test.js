@@ -78,3 +78,24 @@ test('channel commitment blocks orders and taking a hit interrupts it until reco
   keeper.update(level.gatePos, state, 2.7, 0.6);
   assert.ok(state.run.gateProgress > interrupted);
 });
+
+test('the bridge relay commits the Keeper and taking a hit releases that commitment', () => {
+  const scene = new Scene();
+  const level = loadLevel(3, scene);
+  const state = createInitialState();
+  const keeper = createKeeper(scene, level);
+  keeper.root.position.copy(level.relay);
+  keeper.setRelayChannel(true);
+  keeper.update(level.relay, state, 0, dt);
+  assert.equal(keeper.isChanneling(), true);
+  assert.equal(state.run.keeperStatus, 'stabilizing');
+  assert.equal(keeper.order(level.relay, state), 'committed');
+  keeper.applyDamage(20, state);
+  keeper.update(level.relay, state, dt, dt);
+  assert.equal(keeper.isChanneling(), false);
+  assert.equal(state.run.keeperStatus, 'recovering');
+  assert.equal(state.run.gateProgress, 0);
+  keeper.dispose();
+  level.dispose();
+  assert.equal(scene.children.length, 0);
+});

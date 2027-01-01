@@ -5,7 +5,9 @@
  */
 
 export const PHASES = Object.freeze({
+  LANGUAGE: 'language',
   PREP: 'prep',
+  NARRATIVE: 'narrative',
   EXECUTE: 'execute',
   PAUSE: 'pause',
   DEBRIEF: 'debrief',
@@ -19,8 +21,6 @@ export const POSTURES = Object.freeze({
 export function createInitialState(saved = null) {
   return {
     phase: PHASES.PREP,
-    districtIndex: saved?.districtIndex ?? 1,
-    supplyShards: saved?.supplyShards ?? 3,
     upgrades: {
       gasLevel: saved?.upgrades?.gasLevel ?? 1,
       bladeLevel: saved?.upgrades?.bladeLevel ?? 1,

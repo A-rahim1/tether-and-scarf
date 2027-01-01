@@ -1,4 +1,5 @@
 import { PHASES } from '../core/state.js';
+import { LOADOUTS } from '../content/loadouts.js';
 
 /**
  * Tactical Prep & Debrief overlays mounted inside #overlay-root.
@@ -97,6 +98,21 @@ function injectOverlayStyles() {
       cursor: pointer;
       transition: border-color 140ms ease, transform 120ms ease;
     }
+    .ts-panel button, .ts-panel select { min-height: 48px; font-family: inherit; }
+    .ts-panel select {
+      max-width: 100%;
+      margin: 0 0 12px;
+      background: #1c2739;
+      color: inherit;
+      border: 1px solid #687b97;
+      border-radius: 9px;
+      padding: 7px 10px;
+    }
+    .ts-slot { font-size: 13px; margin: 10px 0 5px; color: #d4e4f8; }
+    .ts-notice { color: #ffd596; font-size: 13px; line-height: 1.5; }
+    .ts-dialogue-line { font-size: clamp(18px, 4vw, 24px); line-height: 1.55; margin: 12px 0 20px; }
+    .ts-language-default { border-color: #4de2f7; color: #a4f3ff; }
+    .ts-actions button:disabled { opacity: 0.48; }
     .ts-upgrade:hover:not(:disabled) {
       border-color: #4de2f7;
       transform: translateY(-1px);
@@ -204,167 +220,123 @@ function injectOverlayStyles() {
   document.head.appendChild(style);
 }
 
-export function createOverlayManager({
-  onBuyUpgrade,
-  onDeploy,
-  onRetry,
-  onOpenPrep,
-  onResetSave,
-}) {
+export function createOverlayManager(root, i18n, handlers, notice) {
+  const { t, number, time } = i18n;
   injectOverlayStyles();
-  const root = document.getElementById('overlay-root');
 
-  function clear() {
-    root.innerHTML = '';
+  function panel(content, keepScroll = false) {
+    const scroll = keepScroll ? root.firstElementChild?.scrollTop ?? 0 : 0;
+    root.innerHTML = `<div class="ts-overlay"><section class="ts-panel">${content}</section></div>`;
+    root.firstElementChild.scrollTop = scroll;
   }
 
-  function renderPrep(state, levelMeta) {
-    const scrollTop = root.firstElementChild?.scrollTop ?? 0;
-    const u = state.upgrades;
-    const cards = [
-      {
-        id: 'scout',
-        name: 'Scout Soldier',
-        desc: 'Follows your flank, draws Sentinel aggro, and chips nearby armor.',
-        cost: 1,
-        owned: u.hasScout,
-        disabled: u.hasScout || state.supplyShards < 1,
-        badge: u.hasScout ? 'ACTIVE' : '1 SHARD',
-      },
-      {
-        id: 'engineer',
-        name: 'Anchor Engineer',
-        desc: 'Stays with Keeper, speeds gate unlock by +35%, and refills gas.',
-        cost: 1,
-        owned: u.hasEngineer,
-        disabled: u.hasEngineer || state.supplyShards < 1,
-        badge: u.hasEngineer ? 'ACTIVE' : '1 SHARD',
-      },
-      {
-        id: 'gas',
-        name: `Gas Tank Lv.${u.gasLevel}`,
-        desc: 'Increases max grapple gas by +25 per level.',
-        cost: 1,
-        owned: false,
-        disabled: state.supplyShards < 1,
-        badge: '1 SHARD',
-      },
-      {
-        id: 'blade',
-        name: `Steel Blades Lv.${u.bladeLevel}`,
-        desc: 'Boosts slash & Momentum Crit damage (+20% per level).',
-        cost: 1,
-        owned: false,
-        disabled: state.supplyShards < 1,
-        badge: '1 SHARD',
-      },
-    ];
+  function bind(selector, action) {
+    root.querySelectorAll(selector).forEach((element) => { element.onclick = () => action(element); });
+  }
 
-    root.innerHTML = `
-      <div class="ts-overlay">
-        <div class="ts-panel">
-          <div class="ts-kicker">District ${levelMeta.id} · Tactical Prep</div>
-          <h1 class="ts-title">${levelMeta.name}</h1>
-          <p class="ts-intel">${levelMeta.intel}</p>
-          <div class="ts-shard-row">
-            <span>SUPPLY SHARDS</span>
-            <span>${state.supplyShards}</span>
-          </div>
-          <div class="ts-grid">
-            ${cards
-              .map(
-                (c) => `
-              <button
-                class="ts-upgrade ${c.owned ? 'owned' : ''}"
-                data-upgrade="${c.id}"
-                type="button"
-                ${c.disabled ? 'disabled' : ''}
-              >
-                <div>
-                  <div class="ts-up-name">${c.name}</div>
-                  <div class="ts-up-desc">${c.desc}</div>
-                </div>
-                <div class="ts-up-cost">${c.badge}</div>
-              </button>
-            `
-              )
-              .join('')}
-          </div>
-          <div class="ts-actions">
-            <button class="ts-btn-reset" id="btn-reset-save" type="button">Reset save</button>
-            <button class="ts-btn-primary" id="btn-deploy" type="button">DEPLOY</button>
-          </div>
-        </div>
-      </div>
-    `;
+  const languageButton = () => `<button class="ts-btn-secondary" data-language>${t('changeLanguage')}</button>`;
 
-    root.firstElementChild.scrollTop = scrollTop;
-    root.querySelectorAll('[data-upgrade]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        onBuyUpgrade?.(btn.dataset.upgrade);
-      });
+  function chooseLanguage() {
+    panel(`
+      <h1 class="ts-title">${t('title')}</h1>
+      <h2 class="ts-slot">${t('language')} / <span lang="en">Choose your language</span></h2>
+      ${notice()}
+      <div class="ts-actions">
+        <button class="ts-btn-secondary ts-language-default" data-first="bn" lang="bn">বাংলা</button>
+        <button class="ts-btn-secondary" data-first="en" lang="en">English</button>
+      </div>`);
+    bind('[data-first]', (button) => handlers.language(button.dataset.first));
+    root.querySelector('[data-first]').focus();
+  }
+
+  function renderPrep(save, chapter) {
+    const loadoutGroup = (slot) => `
+      <h2 class="ts-slot">${t(slot)}</h2>
+      <div class="ts-grid">
+        ${Object.entries(LOADOUTS).filter(([, item]) => item.slot === slot).map(([id, item]) => {
+          const owned = save.unlocks.includes(id);
+          const active = save.loadout[slot] === id;
+          return `<button class="ts-upgrade ${active ? 'owned' : ''}" data-upgrade="${id}"
+            aria-pressed="${active}" ${!owned && save.supplyShards < item.cost ? 'disabled' : ''}>
+            <div><div class="ts-up-name">${t(id + 'Name')}</div><div class="ts-up-desc">${t(id + 'Desc')}</div></div>
+            <div class="ts-up-cost">${active ? t('unequip') : owned ? t('equip') : t('cost', { count: item.cost })}</div>
+          </button>`;
+        }).join('')}
+      </div>`;
+    panel(`
+      <div class="ts-kicker">${t('prep')} · ${t('chapter', { number: chapter })}</div>
+      <h1 class="ts-title">${t('chapter' + chapter)}</h1>
+      <p class="ts-intel">${t('intel' + chapter)}</p>
+      ${notice()}
+      <select id="chapter-select" aria-label="${t('chapterSelect')}">
+        ${save.unlocked.map((id) => `<option value="${id}" ${id === chapter ? 'selected' : ''}>${t('chapter' + id)}</option>`).join('')}
+      </select>
+      <div class="ts-shard-row"><span>${t('shards')}</span><span id="prep-shards">${number(save.supplyShards)}</span></div>
+      ${loadoutGroup('support')}
+      ${loadoutGroup('equipment')}
+      ${save.upgrades.gasLevel > 1 || save.upgrades.bladeLevel > 1
+        ? `<p class="ts-intel">${t('legacyGear', { gas: save.upgrades.gasLevel, blade: save.upgrades.bladeLevel })}</p>` : ''}
+      <div class="ts-actions">
+        <button class="ts-btn-reset" id="btn-reset-save">${t('reset')}</button>
+        ${languageButton()}
+        <button class="ts-btn-primary" id="btn-deploy">${t(save.completed.includes(chapter) ? 'replay' : 'deploy')}</button>
+      </div>`, true);
+
+    root.querySelector('#chapter-select').onchange = (event) => {
+      handlers.select(Number(event.target.value));
+      root.querySelector('#chapter-select').focus();
+    };
+    bind('[data-upgrade]', (button) => {
+      handlers.equip(button.dataset.upgrade);
+      root.querySelector(`[data-upgrade="${button.dataset.upgrade}"]`)?.focus();
     });
-    root.querySelector('#btn-deploy')?.addEventListener('click', () => onDeploy?.());
-    root.querySelector('#btn-reset-save')?.addEventListener('click', () => onResetSave?.());
+    bind('#btn-deploy', handlers.deploy);
+    bind('#btn-reset-save', handlers.reset);
+    bind('[data-language]', () => {
+      handlers.toggleLanguage();
+      root.querySelector('[data-language]').focus();
+    });
   }
 
-  function renderDebrief(state, levelMeta, shardsEarned) {
+  function renderDebrief(state, save, chapter, reward, failedWrite) {
     const won = state.run.outcome === 'victory';
-    const secs = Math.floor(state.run.elapsed);
-    const mm = String(Math.floor(secs / 60)).padStart(1, '0');
-    const ss = String(secs % 60).padStart(2, '0');
-
-    root.innerHTML = `
-      <div class="ts-overlay">
-        <div class="ts-panel">
-          <div class="ts-kicker">District ${levelMeta.id} · Debrief</div>
-          <h1 class="ts-title" style="color:${won ? '#62f2c5' : '#ff6b7a'}">
-            ${won ? 'DISTRICT SECURED' : 'BREACH FAILED'}
-          </h1>
-          <p class="ts-intel">
-            ${
-              won
-                ? 'The Keeper unlocked the northern gate and slipped through.'
-                : state.run.keeperHp <= 0
-                  ? 'The Keeper fell before the Key Shard finished channeling.'
-                  : 'The Vanguard fell defending the courtyard.'
-            }
-          </p>
-          <div class="ts-stats">
-            <div class="ts-stat-box">
-              <div class="ts-stat-val">${mm}:${ss}</div>
-              <div class="ts-stat-lbl">Time</div>
-            </div>
-            <div class="ts-stat-box">
-              <div class="ts-stat-val">${state.run.sentinelsDefeated}</div>
-              <div class="ts-stat-lbl">Sentinels</div>
-            </div>
-            <div class="ts-stat-box">
-              <div class="ts-stat-val">+${shardsEarned}</div>
-              <div class="ts-stat-lbl">Shards</div>
-            </div>
-          </div>
-          <div class="ts-actions">
-            <button class="ts-btn-secondary" id="btn-retry" type="button">RETRY</button>
-            <button class="ts-btn-primary" id="btn-next-prep" type="button">TACTICAL PREP</button>
-          </div>
-        </div>
+    const boundary = won && chapter === 3;
+    const next = won && save.checkpoint > chapter;
+    panel(`
+      <div class="ts-kicker">${t('debrief')} · ${t('chapter' + chapter)}</div>
+      <h1 class="ts-title" style="color:${won ? '#62f2c5' : '#ff6b7a'}">${t(boundary ? 'chapterComplete' : won ? 'secured' : 'failed')}</h1>
+      <p class="ts-intel">${t(boundary ? 'boundary' : won ? 'clearResult' : state.run.keeperHp <= 0 ? 'keeperFell' : 'vanguardFell')}</p>
+      ${notice()}
+      <div class="ts-stats">
+        ${Object.entries({ time: time(Math.floor(state.run.elapsed)), defeated: number(state.run.sentinelsDefeated),
+          reward: '+' + number(reward) }).map(([label, value]) => `<div class="ts-stat-box">
+            <div class="ts-stat-val" data-result="${label}">${value}</div>
+            <div class="ts-stat-lbl">${t(label)}</div>
+          </div>`).join('')}
       </div>
-    `;
-
-    root.querySelector('#btn-retry')?.addEventListener('click', () => onRetry?.());
-    root.querySelector('#btn-next-prep')?.addEventListener('click', () => onOpenPrep?.());
+      <div class="ts-actions">
+        ${languageButton()}
+        ${failedWrite ? `<button class="ts-btn-primary" id="btn-save-retry">${t('saveRetry')}</button>` : `
+          <button class="ts-btn-secondary" id="btn-retry">${t(won ? 'replay' : 'retry')}</button>
+          ${won ? `<button class="ts-btn-secondary" id="btn-closing">${t('replayText')}</button>` : ''}
+          <button class="ts-btn-primary" id="btn-next-prep">${t(next ? 'nextChapter' : 'returnPrep')}</button>`}
+      </div>`);
+    bind('#btn-retry', handlers.retry);
+    bind('#btn-next-prep', handlers.prep);
+    bind('#btn-save-retry', handlers.retrySave);
+    bind('#btn-closing', handlers.replay);
+    bind('[data-language]', () => {
+      handlers.toggleLanguage();
+      root.querySelector('[data-language]').focus();
+    });
   }
 
-  function sync(state, levelMeta, lastShardsEarned = 0) {
-    if (state.phase === PHASES.PREP) {
-      renderPrep(state, levelMeta);
-    } else if (state.phase === PHASES.DEBRIEF) {
-      renderDebrief(state, levelMeta, lastShardsEarned);
-    } else {
-      clear();
-    }
-  }
-
-  return { sync, clear };
+  return {
+    sync(state, save, chapter, reward, failedWrite) {
+      if (state.phase === PHASES.LANGUAGE) chooseLanguage();
+      else if (state.phase === PHASES.PREP) renderPrep(save, chapter);
+      else if (state.phase === PHASES.DEBRIEF) renderDebrief(state, save, chapter, reward, failedWrite);
+      else root.replaceChildren();
+    },
+  };
 }

@@ -19,6 +19,7 @@ const BASE_CHANNEL_RATE = 0.095; // ~10.5s solo to unlock
 export function createKeeper(scene, level, navigation = createNavigation(level)) {
   const walker = navigation.createWalker();
   const placements = level.coverNodes ?? [];
+  const usesGate = (level.meta?.id ?? 1) === 1;
   const root = new THREE.Group();
   root.position.copy(level.keeperSpawn);
   scene.add(root);
@@ -56,6 +57,7 @@ export function createKeeper(scene, level, navigation = createNavigation(level))
   channelRing.rotation.x = -Math.PI / 2;
   channelRing.position.set(level.gatePos.x, 0.12, level.gatePos.z);
   scene.add(channelRing);
+  channelRing.visible = usesGate;
 
   const destinationRing = new THREE.Mesh(
     new THREE.RingGeometry(0.76, 1.02, 24),
@@ -70,6 +72,7 @@ export function createKeeper(scene, level, navigation = createNavigation(level))
   let markCooldown = 0;
   let markPose = 0;
   let isChanneling = false;
+  let relayChannel = false;
   const closedDoorY = level.gateDoor?.position.y ?? 2.6;
   const closedSeamY = level.gateSeam?.position.y ?? 2.55;
 
@@ -91,7 +94,7 @@ export function createKeeper(scene, level, navigation = createNavigation(level))
 
   function order(playerPos, state) {
     const { run } = state;
-    if (isChanneling || run.gateOpening > 0) return 'committed';
+    if (isChanneling || relayChannel || run.gateOpening > 0) return 'committed';
     const selected = preview(run);
     if (run.posture === POSTURES.HOLD && selected?.sheltered && run.keeperStatus === 'sheltered' &&
         distance(playerPos, root.position) > 5) return 'return-to-stall';
@@ -108,6 +111,7 @@ export function createKeeper(scene, level, navigation = createNavigation(level))
     state.run.keeperHp = Math.max(0, state.run.keeperHp - amount);
     hurtFlash = 0.35;
     stun = 1.05;
+    relayChannel = false;
     if (isChanneling) {
       isChanneling = false;
       state.run.gateProgress = Math.max(0, state.run.gateProgress - 0.1);
@@ -125,12 +129,15 @@ export function createKeeper(scene, level, navigation = createNavigation(level))
     markPose = Math.max(0, markPose - dt);
     let markPosition;
 
-    isChanneling = !holding && stun <= 0 && distance(root.position, level.gatePos) <= GATE_CHANNEL_RADIUS &&
+    isChanneling = usesGate && !holding && stun <= 0 && distance(root.position, level.gatePos) <= GATE_CHANNEL_RADIUS &&
       run.gateProgress < 1 && run.keeperHp > 0;
-    if (run.gateProgress >= 1) {
+    if (usesGate && run.gateProgress >= 1) {
       run.keeperStatus = 'opening';
     } else if (stun > 0) {
       run.keeperStatus = 'recovering';
+    } else if (relayChannel) {
+      run.keeperStatus = 'stabilizing';
+      root.rotation.y = Math.atan2(level.relay.x - startX, level.relay.z - startZ);
     } else if (isChanneling) {
       root.rotation.y = Math.atan2(level.gatePos.x - startX, level.gatePos.z - startZ);
       run.keeperStatus = 'channeling';
@@ -163,7 +170,7 @@ export function createKeeper(scene, level, navigation = createNavigation(level))
     contact.position.y = ground + 0.018;
     postureRing.position.y = ground + 0.035;
     model.pose(time, dt, Math.hypot(root.position.x - startX, root.position.z - startZ) / Math.max(dt, 0.001), {
-      channeling: isChanneling,
+      channeling: isChanneling || relayChannel,
       marking: markPose > 0,
     });
 
@@ -174,7 +181,7 @@ export function createKeeper(scene, level, navigation = createNavigation(level))
     channelRingMat.opacity = isChanneling
       ? 0.55 + Math.sin(time * 9) * 0.15
       : CHANNEL_RING_OPACITY;
-    if (state.run.gateProgress >= 1) {
+    if (usesGate && state.run.gateProgress >= 1) {
       state.run.gateOpening = Math.min(GATE_OPEN_SECONDS, state.run.gateOpening + dt);
       const lift = 4.8 * (state.run.gateOpening / GATE_OPEN_SECONDS);
       if (level.gateDoor) level.gateDoor.position.y = closedDoorY + lift;
@@ -190,7 +197,7 @@ export function createKeeper(scene, level, navigation = createNavigation(level))
   function reset() {
     root.position.copy(level.keeperSpawn);
     root.rotation.y = 0;
-    isChanneling = false;
+    isChanneling = relayChannel = false;
     hurtFlash = stun = markCooldown = markPose = 0;
     walker.reset();
     lastSafe.copy(root.position);
@@ -226,6 +233,7 @@ export function createKeeper(scene, level, navigation = createNavigation(level))
     reset,
     dispose,
     getPosition: () => root.position,
-    isChanneling: () => isChanneling,
+    setRelayChannel: (active) => { relayChannel = active; },
+    isChanneling: () => isChanneling || relayChannel,
   };
 }
