@@ -174,7 +174,7 @@ export function createCharacterModel(role) {
   let wasAirborne = false;
   const strideLength = keeper ? 0.69 : 0.83;
 
-  function pose(time, dt, speed, { airborne = false, tethered = false, strike = 0, channeling = false } = {}) {
+  function pose(time, dt, speed, { airborne = false, tethered = false, strike = 0, strikeStep = 1, channeling = false, marking = false } = {}) {
     drive += (Math.min(1, speed / 5) - drive) * (1 - Math.exp(-14 * dt));
     if (wasAirborne && !airborne) landing = 1;
     wasAirborne = airborne;
@@ -199,17 +199,19 @@ export function createCharacterModel(role) {
       foot.rotation.x = hip - knee;
     }
 
+    const shardRaised = channeling || marking;
     for (const { shoulder, elbow, side } of arms) {
       const swing = Math.sin(stride * Math.PI * 2) * drive * side;
-      shoulder.rotation.set(channeling ? -1.2 : tethered ? -1.12 : -0.12 + swing * 0.57 - strike * 0.78,
-        strike * side * 0.85, side * (0.13 + strike * 0.62));
-      elbow.rotation.x = channeling ? -0.73 : -0.24 - Math.max(0, -swing) * 0.56;
+      const strikeDrive = strike * (strikeStep === 3 || side === (strikeStep === 1 ? -1 : 1) ? 1 : 0.4);
+      shoulder.rotation.set(shardRaised ? -1.2 : tethered ? -1.12 : -0.12 + swing * 0.57 - strikeDrive * 0.78,
+        strikeDrive * side * 0.85, side * (0.13 + strikeDrive * 0.62));
+      elbow.rotation.x = shardRaised ? -0.73 : -0.24 - Math.max(0, -swing) * 0.56;
     }
 
     if (shard) {
-      shard.position.set(channeling ? 0 : 0.48, (channeling ? 1.92 : 1.37) + Math.sin(time * 4) * 0.085,
-        channeling ? 0.68 : 0.29);
-      shard.rotation.y = time * (channeling ? 5.2 : 2.1);
+      shard.position.set(shardRaised ? 0 : 0.48, (shardRaised ? 1.92 : 1.37) + Math.sin(time * 4) * 0.085,
+        shardRaised ? 0.68 : 0.29);
+      shard.rotation.y = time * (shardRaised ? 5.2 : 2.1);
     }
   }
 

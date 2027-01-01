@@ -3,18 +3,19 @@ import {
   PHASES,
   POSTURES,
   createInitialState,
-  togglePosture,
   resetRunState,
   setPhase,
   advanceRunClock,
   settleRun,
 } from './core/state.js';
 import { createRendererBundle, PALETTE } from './core/renderer.js';
+import { createNavigation } from './core/navigation.js';
 import { createInputController } from './core/input.js';
 import { createAudio } from './core/audio.js';
 import { createFxSystem } from './core/fx.js';
 import { loadLevel } from './levels/index.js';
 import { createPlayer } from './entities/player.js';
+import { STRIKE_HEIGHT } from './entities/combat.js';
 import { createKeeper } from './entities/keeper.js';
 import { createEnemies } from './entities/enemies.js';
 import { createSquad } from './entities/squad.js';
@@ -31,10 +32,11 @@ const view = createRendererBundle(canvas);
 const audio = createAudio();
 const fx = createFxSystem(view.scene, view.quality.burstCapacity);
 const level = loadLevel(state.districtIndex, view.scene);
+const navigation = createNavigation(level);
 const player = createPlayer(view.scene, level);
-const keeper = createKeeper(view.scene, level);
-const enemies = createEnemies(view.scene, level);
-const squad = createSquad(view.scene, state, level);
+const keeper = createKeeper(view.scene, level, navigation);
+const enemies = createEnemies(view.scene, level, navigation);
+const squad = createSquad(view.scene, state, level, navigation);
 const input = createInputController();
 
 // Unlock Web Audio cleanly on first pointer/key gesture
@@ -50,6 +52,8 @@ const isTouchDevice =
 
 let elapsedTime = 0;
 let lastTime = performance.now();
+let placementRequested = false;
+let warnedAboutSlam = false;
 
 function syncSave() {
   saveData = persistSave({
@@ -63,6 +67,7 @@ function syncSave() {
 function resetEntities() {
   resetRunState(state);
   elapsedTime = 0;
+  warnedAboutSlam = false;
   input.clear();
   fx.reset();
   player.reset();
@@ -77,6 +82,7 @@ function resetEntities() {
 
 function showPhase(phase, shardsEarned = 0) {
   input.clear();
+  placementRequested = false;
   setPhase(state, phase);
   input.setEnabled(phase === PHASES.EXECUTE);
   const showTouch = isTouchDevice && phase === PHASES.EXECUTE;
@@ -91,7 +97,7 @@ function showPhase(phase, shardsEarned = 0) {
 function deploy() {
   resetEntities();
   showPhase(PHASES.EXECUTE);
-  hud.showToast('PROTECT THE KEEPER', 1.1);
+  hud.showHint(isTouchDevice ? 'Choose cover, then tap HOLD.' : 'Q orders the Keeper. R changes cover.');
   document.getElementById('hud-prep-btn').blur();
 }
 
@@ -108,6 +114,7 @@ function resume() {
 const hud = createHud({
   onPause: pause,
   onToggleMute: () => audio.toggleMute(),
+  onSelectPlacement: () => { placementRequested = true; },
 });
 
 const overlays = createOverlayManager({
@@ -220,94 +227,58 @@ function updateMission(dt, inp) {
     return;
   }
 
+  if (inp.placementPressed || placementRequested) {
+    keeper.selectAlternative(state);
+    placementRequested = false;
+  }
   if (inp.posturePressed) {
-    const next = togglePosture(state);
-    audio.playPosture(next === POSTURES.HOLD);
-    hud.showToast(`KEEPER: ${next}`, 0.65);
+    const oldPosture = state.run.posture;
+    const order = keeper.order(player.getPosition(), state);
+    hud.showOrder(order, level.coverNodes.find(({ id }) => id === state.run.holdId)?.label);
+    if (oldPosture !== state.run.posture) audio.playPosture(state.run.posture === POSTURES.HOLD);
   }
 
-  const wasGrappling = player.isGrappling();
   const weakAnchors = enemies.getWeakPointAnchors();
-  const pStatus = player.update(inp, state, elapsedTime, dt, weakAnchors);
+  const position = player.getPosition();
+  const targets = inp.strikePressed ? enemies.getStrikeTargets(position.y + STRIKE_HEIGHT) : [];
+  const pStatus = player.update(inp, state, elapsedTime, dt, weakAnchors, targets);
+  state.run.momentumReady = pStatus.isCritReady;
+  state.run.combo = pStatus.swing?.step ?? 0;
 
-  if (!wasGrappling && pStatus.isGrappling) {
+  if (pStatus.grappleStarted) {
     audio.playGrapple();
-    fx.spawnBurst(player.getPosition().clone().setY(1.0), {
-      color: PALETTE.pylonCyan,
-      count: 6,
-      speed: 5,
-      scale: 0.75,
-      life: 0.28,
-      gravity: 4,
+    fx.spawnBurst(position.clone().setY(position.y + 1), {
+      color: PALETTE.pylonCyan, count: 6, speed: 5, scale: 0.75, life: 0.28, gravity: 4,
     });
   }
-
-  if (pStatus.strikeHit) {
-    audio.playSlash(pStatus.strikeHit.isCrit);
-
-    // Scale strike damage by Blade upgrade level (+20% per level past 1)
-    const bladeMult = 1 + (state.upgrades.bladeLevel - 1) * 0.2;
-    pStatus.strikeHit.damage = Math.round(pStatus.strikeHit.damage * bladeMult);
-
-    const hitRes = enemies.applyPlayerStrike(
-      pStatus.strikeHit,
-      player.getPosition(),
-      state
-    );
-    if (hitRes.killed) {
-      audio.playHit(true, true);
-      fx.spawnBurst(pStatus.strikeHit.position, {
-        color: 0x5c6a80,
-        count: 18,
-        speed: 9.5,
-        scale: 1.5,
-        life: 0.75,
-      });
-      hud.showToast('SENTINEL DOWN!', 0.9);
-    } else if (hitRes.hit && hitRes.isWeak) {
-      audio.playHit(true, false);
-      fx.spawnBurst(pStatus.strikeHit.position, {
-        color: PALETTE.crimson,
-        count: 14,
-        speed: 8.5,
-        scale: 1.05,
-        life: 0.48,
-      });
-      hud.showToast(
-        pStatus.strikeHit.isCrit ? 'WEAK-POINT CRIT!' : 'WEAK POINT!',
-        0.75
-      );
-    } else if (hitRes.hit) {
-      audio.playHit(false, false);
-      fx.spawnBurst(pStatus.strikeHit.position, {
-        color: 0xd9e6f2,
-        count: 6,
-        speed: 5.5,
-        scale: 0.65,
-        life: 0.26,
-      });
-      hud.showToast('ARMORED — FLANK REAR!', 0.65);
-    }
+  if (pStatus.swingStarted) audio.playSlash(pStatus.swing.momentum);
+  for (const impact of enemies.applyPlayerStrike(pStatus.swing, pStatus.strikeOrigin, state, player.visible)) {
+    audio.playHit(impact.kind, impact.killed);
+    fx.strikeImpact(impact);
+    if (impact.interrupted) hud.showToast(impact.killed ? 'Interrupted · enemy down' : 'Attack interrupted', 1.15);
+    else if (impact.killed) hud.showToast(impact.enemy.kind === 'hunter' ? 'Hunter down' : 'Sentinel down', 0.9);
+    else if (impact.kind === 'weak') hud.showToast('Rear crystal hit', 0.85);
+    else if (impact.kind === 'armored') hud.showToast('Armored · flank the rear', 0.85);
   }
 
-  const squadBonus = squad.update(
-    player.getPosition(),
-    keeper.getPosition(),
-    enemies,
-    state,
-    elapsedTime,
-    dt
-  );
-
-  keeper.update(player.getPosition(), state, elapsedTime, dt, squadBonus);
-  enemies.update(
-    player.getPosition(),
-    keeper,
-    squadBonus.aggroTargets,
-    state,
-    elapsedTime,
-    dt
-  );
+  const dangers = enemies.getDangers();
+  if (dangers.length && !warnedAboutSlam) {
+    warnedAboutSlam = true;
+    hud.showHint('Slam incoming. Leave the ring or strike the rear crystal.');
+  }
+  const squadBonus = squad.update(position, keeper.getPosition(), enemies, state, elapsedTime, dt, dangers, player.visible);
+  const { markPosition } = keeper.update(position, state, elapsedTime, dt, squadBonus, dangers,
+    (origin) => enemies.markNearest(origin, player.visible));
+  if (markPosition) {
+    audio.playPosture(false);
+    fx.spawnBurst(markPosition, { color: PALETTE.pylonCyan, count: 10, speed: 3, life: 0.5, gravity: 0 });
+    hud.showToast('Keeper marked the crystal · armor open', 1.65);
+  }
+  const hadHunter = state.run.hunterActive;
+  enemies.update(position, keeper, squadBonus.aggroTargets, state, elapsedTime, dt);
+  if (!hadHunter && state.run.hunterActive) {
+    hud.showToast(state.run.holdId === 'bell' ? 'Hunter heading for the bell' : 'Hunter entered the market', 1.5);
+  }
 
   if (state.run.gateOpening > 0) {
     const focus = Math.min(1, state.run.gateOpening / 0.45);
@@ -332,6 +303,7 @@ function loop(now) {
       const inputFrame = input.sample({
         grapple: ready,
         posture: ready,
+        placement: ready,
         strike: ready && player.canStrike(Math.min(dt, MAX_STEP)),
       }, previousFrame);
       const movement = { moveX: inputFrame.moveX, moveZ: inputFrame.moveZ };

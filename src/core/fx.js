@@ -83,5 +83,13 @@ export function createFxSystem(scene, capacity = 64) {
     material.dispose();
   }
 
-  return { spawnBurst, update, reset, dispose };
+  function strikeImpact({ position, kind, killed }) {
+    const color = kind === 'weak' ? 0xffa362 : kind === 'armored' ? 0xd9e6f2 : 0xa5eaff;
+    spawnBurst(position, {
+      color, count: killed ? 16 : kind === 'weak' ? 11 : 6,
+      speed: killed ? 9 : 6, scale: killed ? 1.2 : 0.75, life: killed ? 0.6 : 0.32,
+    });
+  }
+
+  return { spawnBurst, strikeImpact, update, reset, dispose };
 }

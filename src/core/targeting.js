@@ -7,7 +7,7 @@ export function createTargeting(isVisible = () => true) {
   let lockedId = null;
   let holdUntil = 0;
 
-  function select(origin, moveX, moveZ, facing, candidates, time, firing) {
+  function select(origin, moveX, moveZ, facing, candidates, time, firing, excludedId = null) {
     const moving = Math.hypot(moveX, moveZ) > 0.001;
     const heading = moving ? Math.atan2(moveX, moveZ) : facing;
     const x = Math.sin(heading);
@@ -15,6 +15,7 @@ export function createTargeting(isVisible = () => true) {
     const scored = [];
 
     for (const target of candidates) {
+      if (target.id === excludedId) continue;
       const dx = target.position.x - origin.x;
       const dz = target.position.z - origin.z;
       const planarDistance = Math.hypot(dx, dz);

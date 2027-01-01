@@ -5,6 +5,8 @@ import { createTargeting } from '../src/core/targeting.js';
 import { loadLevel } from '../src/levels/index.js';
 import { createInitialState } from '../src/core/state.js';
 import { createPlayer } from '../src/entities/player.js';
+import { createEnemies } from '../src/entities/enemies.js';
+import { STRIKE_HEIGHT } from '../src/entities/combat.js';
 
 const anchor = (id, x, z, type = 'pylon') => ({
   id, type, position: new Vector3(x, 4, z),
@@ -54,9 +56,10 @@ test('idle lock uses facing and gas must cover the full cost once', () => {
 
 test('a critical miss generates an attack with no impact shake or hit-stop', () => {
   const { player, state } = fixture();
-  player.root.position.y = 1.2;
-  const { strikeHit } = player.update({ moveX: 0, moveZ: 0, strikePressed: true }, state, 0, 1 / 60);
-  assert.equal(strikeHit.isCrit, true);
+  const idle = { moveX: 0, moveZ: 0 };
+  player.update({ ...idle, grapplePressed: true }, state, 0, 1 / 60);
+  const { swing } = player.update({ ...idle, strikePressed: true }, state, 1 / 60, 1 / 60);
+  assert.equal(swing.momentum, true);
   assert.equal(state.hitStop, 0);
   assert.equal(state.camera.shake, 0);
 });
@@ -84,4 +87,81 @@ test('visible locks break ties by ID, hold briefly, and give a clearly aimed wea
   assert.equal(targeting.select(origin, 0.12, -1, 0, candidates, 0.05, false), first);
   assert.equal(targeting.select(origin, 0.12, -1, 0, candidates, 0.06, true), other);
   assert.equal(targeting.select(origin, 0, -1, 0, [...candidates, weak], 0.25, true), weak);
+});
+
+test('release retains limited momentum, and the next deliberate press can chain a different anchor', () => {
+  const { player, state } = fixture();
+  const right = { moveX: 1, moveZ: 0 };
+  for (let i = 0; i < 12; i++) {
+    player.update({ ...right, grapplePressed: i === 0 }, state, i / 60, 1 / 60);
+  }
+  const released = player.update({ ...right, grapplePressed: true }, state, 0.2, 1 / 60);
+  assert.equal(released.isGrappling, false);
+  assert.equal(released.isCritReady, true);
+  assert.ok(player.velocity.x > 8 && player.velocity.x <= 14);
+  const next = player.update({ moveX: -1, moveZ: 0, grapplePressed: true }, state, 0.218, 1 / 60);
+  assert.equal(next.anchorId, 'left');
+  assert.equal(next.isGrappling, true);
+  assert.equal(state.run.gas, 64);
+});
+
+test('an elevated player clears low rubble but stops at a tall obstacle', () => {
+  for (const height of [0.7, 4.5]) {
+    const level = {
+      playerSpawn: new Vector3(),
+      bounds: { minX: -8, maxX: 8, minZ: -8, maxZ: 8 },
+      obstacles: [{ x: 2, z: 0, radius: 0.6, height }],
+      anchors: [],
+    };
+    const player = createPlayer(new Scene(), level);
+    player.root.position.y = 2.2;
+    player.velocity.x = 13;
+    const state = createInitialState();
+    for (let i = 0; i < 20; i++) player.update({ moveX: 1, moveZ: 0 }, state, i / 60, 1 / 60);
+    if (height < 1) assert.ok(player.root.position.x > 3.12);
+    else assert.ok(player.root.position.x < 0.9);
+  }
+});
+
+test('a market grapple aimed at protected geometry does not acquire a lock', () => {
+  const scene = new Scene();
+  const level = loadLevel(1, scene);
+  const player = createPlayer(scene, level);
+  // From low behind the near pylon, its post hides this lower anchor.
+  player.root.position.set(-9.2, 0, 12);
+  const hidden = { id: 'blocked', type: 'weakpoint', position: new Vector3(-9.2, 2, 6.4) };
+  const status = player.update({ moveX: 0, moveZ: -1, grapplePressed: true }, createInitialState(),
+    0, 1 / 60, [hidden]);
+  assert.notEqual(status.anchorId, 'blocked');
+});
+
+test('a starter grapple into an aerial strike interrupts a rear-exposed Sentinel at 30 and 60 Hz', () => {
+  for (const hz of [30, 60]) {
+    const scene = new Scene();
+    const level = {
+      playerSpawn: new Vector3(0, 0, -6),
+      bounds: { minX: -12, maxX: 12, minZ: -12, maxZ: 12 },
+      obstacles: [],
+      anchors: [],
+      enemySpawns: [{ id: 'rear', kind: 'sentinel', x: 0, z: 0, maxHp: 110, radius: 3.3 }],
+    };
+    const state = createInitialState();
+    const player = createPlayer(scene, level);
+    const enemies = createEnemies(scene, level);
+    const sentinel = enemies.sentinels[0];
+    sentinel.aiState = 'windup';
+    let impact;
+    let struck = false;
+    for (let i = 0; i < hz / 2; i++) {
+      const strikePressed = !struck && player.getPosition().y >= 2;
+      struck ||= strikePressed;
+      const targets = strikePressed ? enemies.getStrikeTargets(player.getPosition().y + STRIKE_HEIGHT) : [];
+      const input = { moveX: 0, moveZ: 1, grapplePressed: i === 0, strikePressed };
+      const result = player.update(input, state, i / hz, 1 / hz, enemies.getWeakPointAnchors(), targets);
+      impact ??= enemies.applyPlayerStrike(result.swing, result.strikeOrigin, state, player.visible)[0];
+    }
+    assert.equal(impact?.kind, 'weak', `${hz} Hz`);
+    assert.equal(impact?.interrupted, true);
+    assert.equal(impact?.killed, true);
+  }
 });

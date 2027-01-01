@@ -21,8 +21,15 @@ export function buildDistrict01(scene) {
     { id: 'bell', position: new THREE.Vector3(14.2, 0, 4), exit: new THREE.Vector3(13.4, 0, -8) },
   ];
   const coverNodes = [
-    { id: 'stall', position: new THREE.Vector3(-14.4, 0, -1.8), sheltered: true },
-    { id: 'bell', position: new THREE.Vector3(14.4, 3 * STEP_RISE, -1.4), sheltered: false },
+    { id: 'stall', label: 'Stall', tip: 'Shelter · return to recall', position: new THREE.Vector3(-14.4, 0, -1.8), sheltered: true },
+    { id: 'bell', label: 'Bell platform', tip: 'Marks a crystal · draws the Hunter', position: new THREE.Vector3(14.4, 3 * STEP_RISE, -1.4), sheltered: false },
+  ];
+
+  const enemySpawns = [
+    { id: 'market-sentinel', kind: 'sentinel', x: -5.4, z: -6.8, maxHp: 110,
+      speed: 2.5, radius: 3.3, windup: 1.15, recovery: 1.25, damage: 18 },
+    { id: 'bell-hunter', kind: 'hunter', x: 7.6, z: -10.2, maxHp: 68,
+      speed: 5.3, radius: 2.6, windup: 0.62, recovery: 0.72, damage: 14, delayed: true },
   ];
 
   const { piece, finish } = createScenery(group);
@@ -260,6 +267,6 @@ export function buildDistrict01(scene) {
 
   return {
     group, bounds, anchors, obstacles, playerSpawn, keeperSpawn, gatePos, gateDoor, gateSeam,
-    occluders, approaches, coverNodes, groundHeight, update, dispose,
+    occluders, approaches, coverNodes, enemySpawns, groundHeight, update, dispose,
   };
 }

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { GATE_OPEN_SECONDS, POSTURES } from '../core/state.js';
+import { createNavigation } from '../core/navigation.js';
+import { GATE_OPEN_SECONDS, POSTURES, togglePosture } from '../core/state.js';
 import { PALETTE } from '../core/renderer.js';
 import { createCharacterModel, createContactShadow, disposeMeshes } from './characterModels.js';
 
@@ -15,7 +16,9 @@ export const GATE_CHANNEL_RADIUS = 3.8;
 const CHANNEL_RING_OPACITY = 0.33;
 const BASE_CHANNEL_RATE = 0.095; // ~10.5s solo to unlock
 
-export function createKeeper(scene, level) {
+export function createKeeper(scene, level, navigation = createNavigation(level)) {
+  const walker = navigation.createWalker();
+  const placements = level.coverNodes ?? [];
   const root = new THREE.Group();
   root.position.copy(level.keeperSpawn);
   scene.add(root);
@@ -54,73 +57,106 @@ export function createKeeper(scene, level) {
   channelRing.position.set(level.gatePos.x, 0.12, level.gatePos.z);
   scene.add(channelRing);
 
+  const destinationRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.76, 1.02, 24),
+    new THREE.MeshBasicMaterial({ color: PALETTE.flameAmber, side: THREE.DoubleSide, toneMapped: false })
+  );
+  destinationRing.rotation.x = -Math.PI / 2;
+  destinationRing.visible = false;
+  scene.add(destinationRing);
+
   let hurtFlash = 0;
+  let stun = 0;
+  let markCooldown = 0;
+  let markPose = 0;
   let isChanneling = false;
   const closedDoorY = level.gateDoor?.position.y ?? 2.6;
   const closedSeamY = level.gateSeam?.position.y ?? 2.55;
 
-  function resolveBounds(pos) {
-    pos.x = Math.max(level.bounds.minX, Math.min(level.bounds.maxX, pos.x));
-    pos.z = Math.max(level.bounds.minZ, Math.min(level.bounds.maxZ, pos.z));
-    const radius = 0.45;
-    for (const ob of level.obstacles) {
-      const dx = pos.x - ob.x;
-      const dz = pos.z - ob.z;
-      const minDist = ob.radius + radius;
-      const distSq = dx * dx + dz * dz;
-      if (distSq < minDist * minDist && distSq > 0.0001) {
-        const d = Math.sqrt(distSq);
-        const push = (minDist - d) / d;
-        pos.x += dx * push;
-        pos.z += dz * push;
-      }
-    }
+  const cover = (id) => placements.find((placement) => placement.id === id);
+  const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+  const lastSafe = root.position.clone();
+
+  function preview(run) {
+    return cover(run.holdId) ?? cover(run.placementId) ??
+      placements.reduce((nearest, item) => !nearest || distance(root.position, item.position) <
+        distance(root.position, nearest.position) ? item : nearest, null);
+  }
+
+  function selectAlternative(state) {
+    if (state.run.posture === POSTURES.HOLD || isChanneling || placements.length < 2) return;
+    const current = placements.indexOf(preview(state.run));
+    state.run.placementId = placements[(current + 1) % placements.length].id;
+  }
+
+  function order(playerPos, state) {
+    const { run } = state;
+    if (isChanneling || run.gateOpening > 0) return 'committed';
+    const selected = preview(run);
+    if (run.posture === POSTURES.HOLD && selected?.sheltered && run.keeperStatus === 'sheltered' &&
+        distance(playerPos, root.position) > 5) return 'return-to-stall';
+    togglePosture(state);
+    run.holdId = run.posture === POSTURES.HOLD ? selected?.id ?? null : null;
+    run.placementId = null;
+    lastSafe.copy(root.position);
+    walker.reset();
+    return run.posture === POSTURES.HOLD ? 'hold' : 'follow';
   }
 
   function applyDamage(amount, state) {
     if (state.run.outcome || state.run.keeperHp <= 0) return;
     state.run.keeperHp = Math.max(0, state.run.keeperHp - amount);
     hurtFlash = 0.35;
+    stun = 1.05;
+    if (isChanneling) {
+      isChanneling = false;
+      state.run.gateProgress = Math.max(0, state.run.gateProgress - 0.1);
+    }
   }
 
-  function update(playerPos, state, time, dt, squadBonus = { channelMult: 1 }) {
+  function update(playerPos, state, time, dt, squadBonus = { channelMult: 1 }, dangers = [], markEnemy) {
+    const { run } = state;
     const startX = root.position.x;
     const startZ = root.position.z;
-    const distToGate = Math.hypot(
-      root.position.x - level.gatePos.x,
-      root.position.z - level.gatePos.z
-    );
+    const selected = preview(run);
+    const holding = run.posture === POSTURES.HOLD;
+    stun = Math.max(0, stun - dt);
+    markCooldown = Math.max(0, markCooldown - dt);
+    markPose = Math.max(0, markPose - dt);
+    let markPosition;
 
-    isChanneling = distToGate <= GATE_CHANNEL_RADIUS && state.run.gateProgress < 1 && state.run.keeperHp > 0;
-
-    if (state.run.posture === POSTURES.FOLLOW && !isChanneling && state.run.gateProgress < 1) {
-      const dx = playerPos.x - root.position.x;
-      const dz = playerPos.z - root.position.z;
-      const dist = Math.hypot(dx, dz);
-      if (dist > FOLLOW_DISTANCE) {
-        const step = Math.min(KEEPER_SPEED * dt, dist - FOLLOW_DISTANCE + 0.02);
-        root.position.x += (dx / dist) * step;
-        root.position.z += (dz / dist) * step;
-        root.rotation.y = Math.atan2(dx, dz);
-      }
-      resolveBounds(root.position);
-      ringMat.color.setHex(PALETTE.pylonCyan);
+    isChanneling = !holding && stun <= 0 && distance(root.position, level.gatePos) <= GATE_CHANNEL_RADIUS &&
+      run.gateProgress < 1 && run.keeperHp > 0;
+    if (run.gateProgress >= 1) {
+      run.keeperStatus = 'opening';
+    } else if (stun > 0) {
+      run.keeperStatus = 'recovering';
     } else if (isChanneling) {
-      // Face the gate & channel the Key Shard
-      root.rotation.y = Math.atan2(
-        level.gatePos.x - root.position.x,
-        level.gatePos.z - root.position.z
-      );
-      ringMat.color.setHex(0xffffff);
-
-      state.run.gateProgress = Math.min(
-        1,
-        state.run.gateProgress + BASE_CHANNEL_RATE * squadBonus.channelMult * dt
-      );
+      root.rotation.y = Math.atan2(level.gatePos.x - startX, level.gatePos.z - startZ);
+      run.keeperStatus = 'channeling';
+      run.gateProgress = Math.min(1, run.gateProgress + BASE_CHANNEL_RATE * squadBonus.channelMult * dt);
     } else {
-      // HOLD posture
-      ringMat.color.setHex(PALETTE.flameAmber);
+      const destination = holding ? cover(run.holdId)?.position ?? lastSafe : playerPos;
+      const status = walker.step(root.position, destination, KEEPER_SPEED, dt, dangers, holding ? 0 : FOLLOW_DISTANCE);
+      const dx = root.position.x - startX;
+      const dz = root.position.z - startZ;
+      if (Math.hypot(dx, dz) > 0.001) root.rotation.y = Math.atan2(dx, dz);
+      run.keeperStatus = status === 'blocked' ? 'blocked' :
+        !holding ? 'following' : status === 'moving' ? 'to-cover' :
+          selected?.sheltered ? 'sheltered' : 'lookout';
+      if (holding && status === 'arrived' && selected?.id === 'bell' && markCooldown <= 0) {
+        markPosition = markEnemy?.(root.position);
+        markCooldown = markPosition ? 7 : 0.5;
+        if (markPosition) {
+          markPose = 0.8;
+          root.rotation.y = Math.atan2(markPosition.x - startX, markPosition.z - startZ);
+        }
+      }
     }
+    run.placementPreview = selected;
+    destinationRing.visible = Boolean(selected && !isChanneling && run.gateProgress < 1);
+    if (destinationRing.visible) destinationRing.position.copy(selected.position).y += 0.045;
+    ringMat.color.setHex(isChanneling ? 0xffffff : holding ? PALETTE.flameAmber : PALETTE.pylonCyan);
 
     const ground = level.groundHeight?.(root.position.x, root.position.z) ?? 0;
     model.root.position.y = ground;
@@ -128,6 +164,7 @@ export function createKeeper(scene, level) {
     postureRing.position.y = ground + 0.035;
     model.pose(time, dt, Math.hypot(root.position.x - startX, root.position.z - startZ) / Math.max(dt, 0.001), {
       channeling: isChanneling,
+      marking: markPose > 0,
     });
 
     // Gate visual reaction when progress climbs
@@ -147,14 +184,17 @@ export function createKeeper(scene, level) {
     hurtFlash = Math.max(0, hurtFlash - dt);
     model.setHurt(hurtFlash > 0);
 
-    return { isChanneling, gateOpened: state.run.gateOpening >= GATE_OPEN_SECONDS };
+    return { isChanneling, markPosition };
   }
 
   function reset() {
     root.position.copy(level.keeperSpawn);
     root.rotation.y = 0;
     isChanneling = false;
-    hurtFlash = 0;
+    hurtFlash = stun = markCooldown = markPose = 0;
+    walker.reset();
+    lastSafe.copy(root.position);
+    destinationRing.visible = false;
     model.reset();
     model.root.position.y = 0;
     contact.position.y = 0.018;
@@ -171,14 +211,18 @@ export function createKeeper(scene, level) {
   function dispose() {
     scene.remove(root);
     scene.remove(channelRing);
+    scene.remove(destinationRing);
     disposeMeshes(root);
     disposeMeshes(channelRing);
+    disposeMeshes(destinationRing);
   }
 
   return {
     root,
     update,
     applyDamage,
+    order,
+    selectAlternative,
     reset,
     dispose,
     getPosition: () => root.position,
