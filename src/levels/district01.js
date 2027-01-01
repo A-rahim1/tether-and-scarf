@@ -21,8 +21,8 @@ export function buildDistrict01(scene) {
     { id: 'bell', position: new THREE.Vector3(14.2, 0, 4), exit: new THREE.Vector3(13.4, 0, -8) },
   ];
   const coverNodes = [
-    { id: 'stall', label: 'Stall', tip: 'Shelter · return to recall', position: new THREE.Vector3(-14.4, 0, -1.8), sheltered: true },
-    { id: 'bell', label: 'Bell platform', tip: 'Marks a crystal · draws the Hunter', position: new THREE.Vector3(14.4, 3 * STEP_RISE, -1.4), sheltered: false },
+    { id: 'stall', label: 'stallName', tip: 'stallTip', position: new THREE.Vector3(-14.4, 0, -1.8), sheltered: true },
+    { id: 'bell', label: 'bellName', tip: 'bellTip', position: new THREE.Vector3(14.4, 3 * STEP_RISE, -1.4), sheltered: false },
   ];
 
   const enemySpawns = [
@@ -132,6 +132,11 @@ export function buildDistrict01(scene) {
   const ringMat = new THREE.MeshBasicMaterial({ color: PALETTE.pylonCyan, transparent: true, opacity: 0.45, depthWrite: false });
   const gateRing = add(new THREE.RingGeometry(1.4, 1.75, 32), ringMat, gatePos.x, 0.03, gatePos.z);
   gateRing.rotation.x = -Math.PI / 2;
+  const clue = new THREE.Vector3(-11.5, 0, 4);
+  const clueRing = add(new THREE.RingGeometry(0.85, 1.02, 24),
+    new THREE.MeshBasicMaterial({ color: 0xffca75, transparent: true, opacity: 0.8 }),
+    clue.x, 0.045, clue.z);
+  clueRing.rotation.x = -Math.PI / 2;
 
   const anchorCoords = [[-10.2, -9.5], [10.2, -9.5], [-11, 0.5], [11, 0.5], [-9.2, 9.2], [9.2, 9.2]];
   const postGeometry = new THREE.CylinderGeometry(0.36, 0.54, 4.1, 6);
@@ -268,5 +273,6 @@ export function buildDistrict01(scene) {
   return {
     group, bounds, anchors, obstacles, playerSpawn, keeperSpawn, gatePos, gateDoor, gateSeam,
     occluders, approaches, coverNodes, enemySpawns, groundHeight, update, dispose,
+    clue,
   };
 }

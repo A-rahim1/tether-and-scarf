@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="bn">
   <head>
     <meta charset="UTF-8" />
     <meta
@@ -64,31 +64,17 @@
         pointer-events: auto;
       }
 
-      /* Temporary Part 1 corner badge — replaced by src/ui/hud.js in Part 4 */
-      .part-badge {
-        position: absolute;
-        top: max(12px, env(safe-area-inset-top));
-        left: max(12px, env(safe-area-inset-left));
-        padding: 8px 12px;
-        border-radius: 10px;
-        background: rgba(15, 23, 36, 0.72);
-        border: 1px solid rgba(77, 226, 247, 0.25);
-        backdrop-filter: blur(6px);
-        font-size: 12px;
-        line-height: 1.4;
-        color: var(--muted);
-        pointer-events: none;
+      @font-face {
+        font-family: "Noto Sans Bengali";
+        src: url("/fonts/NotoSansBengali.woff2") format("woff2");
+        font-display: swap;
+        font-style: normal;
+        font-weight: 400 800;
       }
 
-      .part-badge strong {
-        color: var(--ink);
-        display: block;
-        font-size: 13px;
-        letter-spacing: 0.04em;
-      }
-
-      .part-badge span.accent {
-        color: var(--cyan);
+      :lang(bn), :lang(bn) button, :lang(bn) select {
+        font-family: "Noto Sans Bengali", system-ui, sans-serif;
+        letter-spacing: normal;
       }
 
       /* Minimal touch controls mount (used automatically on touch devices) */
@@ -182,21 +168,16 @@
   <body>
     <div id="app">
       <canvas id="game-canvas"></canvas>
-      <div id="hud-root">
-        <div class="part-badge" id="status-badge">
-          <strong>TETHER &amp; SCARF — PART 1</strong>
-          Courtyard Online · <span class="accent" id="status-text">WASD to pan</span>
-        </div>
-      </div>
+      <div id="hud-root"></div>
       <div id="touch-controls" aria-hidden="true">
         <div class="joystick-zone" id="joystick-zone">
           <div class="joystick-knob" id="joystick-knob"></div>
         </div>
         <div class="touch-actions">
-          <button class="touch-btn" id="btn-posture" type="button">HOLD / GO</button>
+          <button class="touch-btn" id="btn-posture" type="button"></button>
           <div class="touch-btn-row">
-            <button class="touch-btn" id="btn-grapple" type="button">GRAPPLE</button>
-            <button class="touch-btn btn-strike" id="btn-strike" type="button">STRIKE</button>
+            <button class="touch-btn" id="btn-grapple" type="button"></button>
+            <button class="touch-btn btn-strike" id="btn-strike" type="button"></button>
           </div>
         </div>
       </div>
