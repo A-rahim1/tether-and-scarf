@@ -45,8 +45,7 @@ export function createSquad(scene, state, level) {
   }
 
   function rebuildFromUpgrades() {
-    for (const u of units) scene.remove(u.mesh);
-    units.length = 0;
+    dispose();
 
     if (state.upgrades.hasScout) {
       const mesh = makeUnitMesh(0x3a615f, 0x62f2c5);
@@ -91,8 +90,7 @@ export function createSquad(scene, state, level) {
             if (!s.alive || s.aiState === 'dying') continue;
             const sd = Math.hypot(s.root.position.x - p.x, s.root.position.z - p.z);
             if (sd < 3.6) {
-              s.hp = Math.max(0, s.hp - 6);
-              s.hitFlash = 0.08;
+              enemies.applyDamage(s, 6, stateObj);
               u.cooldown = 1.6;
               break;
             }
@@ -127,7 +125,13 @@ export function createSquad(scene, state, level) {
   }
 
   function dispose() {
-    for (const u of units) scene.remove(u.mesh);
+    for (const u of units) {
+      scene.remove(u.mesh);
+      for (const part of u.mesh.children) {
+        part.geometry.dispose();
+        part.material.dispose();
+      }
+    }
     units.length = 0;
   }
 

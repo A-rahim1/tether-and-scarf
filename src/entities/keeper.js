@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { POSTURES } from '../core/state.js';
+import { GATE_OPEN_SECONDS, POSTURES } from '../core/state.js';
 import { PALETTE } from '../core/renderer.js';
 
 /**
@@ -10,7 +10,8 @@ import { PALETTE } from '../core/renderer.js';
 
 const KEEPER_SPEED = 6.0;
 const FOLLOW_DISTANCE = 2.6;
-const GATE_CHANNEL_RADIUS = 3.8;
+export const GATE_CHANNEL_RADIUS = 3.8;
+const CHANNEL_RING_OPACITY = 0.33;
 const BASE_CHANNEL_RATE = 0.095; // ~10.5s solo to unlock
 
 export function createKeeper(scene, level) {
@@ -90,10 +91,10 @@ export function createKeeper(scene, level) {
     color: PALETTE.pylonCyan,
     side: THREE.DoubleSide,
     transparent: true,
-    opacity: 0,
+    opacity: CHANNEL_RING_OPACITY,
   });
   const channelRing = new THREE.Mesh(
-    new THREE.RingGeometry(1.9, 2.35, 28),
+    new THREE.RingGeometry(GATE_CHANNEL_RADIUS - 0.13, GATE_CHANNEL_RADIUS, 36),
     channelRingMat
   );
   channelRing.rotation.x = -Math.PI / 2;
@@ -102,7 +103,8 @@ export function createKeeper(scene, level) {
 
   let hurtFlash = 0;
   let isChanneling = false;
-  let gateOpened = false;
+  const closedDoorY = level.gateDoor?.position.y ?? 2.6;
+  const closedSeamY = level.gateSeam?.position.y ?? 2.55;
 
   function resolveBounds(pos) {
     pos.x = Math.max(level.bounds.minX, Math.min(level.bounds.maxX, pos.x));
@@ -123,12 +125,9 @@ export function createKeeper(scene, level) {
   }
 
   function applyDamage(amount, state) {
-    if (state.run.outcome) return;
+    if (state.run.outcome || state.run.keeperHp <= 0) return;
     state.run.keeperHp = Math.max(0, state.run.keeperHp - amount);
     hurtFlash = 0.35;
-    if (state.run.keeperHp <= 0) {
-      state.run.outcome = 'defeat';
-    }
   }
 
   function update(playerPos, state, time, dt, squadBonus = { channelMult: 1 }) {
@@ -137,9 +136,9 @@ export function createKeeper(scene, level) {
       root.position.z - level.gatePos.z
     );
 
-    isChanneling = distToGate <= GATE_CHANNEL_RADIUS && !gateOpened && state.run.keeperHp > 0;
+    isChanneling = distToGate <= GATE_CHANNEL_RADIUS && state.run.gateProgress < 1 && state.run.keeperHp > 0;
 
-    if (state.run.posture === POSTURES.FOLLOW && !isChanneling) {
+    if (state.run.posture === POSTURES.FOLLOW && !isChanneling && state.run.gateProgress < 1) {
       const dx = playerPos.x - root.position.x;
       const dz = playerPos.z - root.position.z;
       const dist = Math.hypot(dx, dz);
@@ -167,18 +166,11 @@ export function createKeeper(scene, level) {
         1,
         state.run.gateProgress + BASE_CHANNEL_RATE * squadBonus.channelMult * dt
       );
-      channelRingMat.opacity = 0.45 + Math.sin(time * 9) * 0.2;
-      channelRing.scale.setScalar(0.55 + state.run.gateProgress * 0.55);
-
-      if (state.run.gateProgress >= 1 && !gateOpened) {
-        gateOpened = true;
-        state.run.outcome = 'victory';
-      }
     } else {
       // HOLD posture
       body.position.y = 0.42;
       ringMat.color.setHex(PALETTE.flameAmber);
-      channelRingMat.opacity = Math.max(0, channelRingMat.opacity - dt * 2);
+
     }
 
     // Animate Key Shard orbit/float
@@ -190,8 +182,14 @@ export function createKeeper(scene, level) {
     if (level.gateSeam) {
       level.gateSeam.material.opacity = 0.35 + state.run.gateProgress * 0.65;
     }
-    if (gateOpened && level.gateDoor) {
-      level.gateDoor.position.y = Math.min(7.4, level.gateDoor.position.y + dt * 3.8);
+    channelRingMat.opacity = isChanneling
+      ? 0.55 + Math.sin(time * 9) * 0.15
+      : CHANNEL_RING_OPACITY;
+    if (state.run.gateProgress >= 1) {
+      state.run.gateOpening = Math.min(GATE_OPEN_SECONDS, state.run.gateOpening + dt);
+      const lift = 4.8 * (state.run.gateOpening / GATE_OPEN_SECONDS);
+      if (level.gateDoor) level.gateDoor.position.y = closedDoorY + lift;
+      if (level.gateSeam) level.gateSeam.position.y = closedSeamY + lift;
     }
 
     // Brief hurt flash
@@ -202,16 +200,25 @@ export function createKeeper(scene, level) {
       tunicMat.color.setHex(0xd9d2c5);
     }
 
-    return { isChanneling, gateOpened };
+    return { isChanneling, gateOpened: state.run.gateOpening >= GATE_OPEN_SECONDS };
   }
 
   function reset() {
     root.position.copy(level.keeperSpawn);
-    gateOpened = false;
+    root.rotation.y = 0;
     isChanneling = false;
     hurtFlash = 0;
-    channelRingMat.opacity = 0;
-    if (level.gateDoor) level.gateDoor.position.y = 2.6;
+    body.position.y = 0.46;
+    tunicMat.color.setHex(0xd9d2c5);
+    ringMat.color.setHex(PALETTE.pylonCyan);
+    keyShard.rotation.y = 0;
+    keyShard.position.y = 1.05;
+    channelRingMat.opacity = CHANNEL_RING_OPACITY;
+    if (level.gateDoor) level.gateDoor.position.y = closedDoorY;
+    if (level.gateSeam) {
+      level.gateSeam.position.y = closedSeamY;
+      level.gateSeam.material.opacity = 0.35;
+    }
   }
 
   function dispose() {

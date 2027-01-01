@@ -143,7 +143,16 @@ export function createEnemies(scene, level) {
       hitFlash: 0,
       knockVel: new THREE.Vector3(),
       yaw: 0,
-      weakWorldPos: new THREE.Vector3(),
+      anchor: {
+        id: `sentinel_${index}_weak`,
+        type: 'weakpoint',
+        position: new THREE.Vector3(),
+        isExposed(origin) {
+          const dx = origin.x - root.position.x;
+          const dz = origin.z - root.position.z;
+          return origin.y >= 4.3 || dx * Math.sin(root.rotation.y) + dz * Math.cos(root.rotation.y) < 0;
+        },
+      },
     };
   }
 
@@ -158,15 +167,28 @@ export function createEnemies(scene, level) {
     const anchors = [];
     for (const s of sentinels) {
       if (!s.alive || s.aiState === 'dying') continue;
-      s.weakPoint.getWorldPosition(s.weakWorldPos);
-      anchors.push({
-        id: `${s.id}_weak`,
-        type: 'weakpoint',
-        position: s.weakWorldPos.clone(),
-        sentinel: s,
-      });
+      s.weakPoint.getWorldPosition(s.anchor.position);
+      anchors.push(s.anchor);
     }
     return anchors;
+  }
+
+  function applyDamage(s, amount, state, flash = 0.08) {
+    if (!s.alive || s.aiState === 'dying' || amount <= 0) return false;
+    s.hp = Math.max(0, s.hp - amount);
+    s.hitFlash = flash;
+    const ratio = Math.max(0.001, s.hp / s.maxHp);
+    s.hpFill.scale.x = ratio;
+    s.hpFill.position.x = -(1 - ratio) * 0.98;
+    if (s.hp > 0) return false;
+
+    s.aiState = 'dying';
+    s.timer = 0.7;
+    s.telegraphMat.opacity = 0;
+    s.hpBg.visible = false;
+    s.hpFill.visible = false;
+    state.run.sentinelsDefeated += 1;
+    return true;
   }
 
   function applyPlayerStrike(strikeHit, playerPos, state) {
@@ -197,8 +219,6 @@ export function createEnemies(scene, level) {
       const mult = isBehind ? 2.1 : 0.5;
       const finalDamage = Math.round(strikeHit.damage * mult);
 
-      s.hp = Math.max(0, s.hp - finalDamage);
-      s.hitFlash = 0.22;
       anyHit = true;
       if (isBehind) hitWeak = true;
 
@@ -213,24 +233,9 @@ export function createEnemies(scene, level) {
         s.telegraphMat.opacity = 0;
       }
 
-      const ratio = Math.max(0.001, s.hp / s.maxHp);
-      s.hpFill.scale.x = ratio;
-      s.hpFill.position.x = -(1 - ratio) * 0.98;
-
-      if (s.hp <= 0) {
-        s.aiState = 'dying';
-        s.timer = 0.7;
-        s.telegraphMat.opacity = 0;
-        s.hpBg.visible = false;
-        s.hpFill.visible = false;
-        state.run.sentinelsDefeated += 1;
-        killed = true;
-      }
-
-      if (isBehind || strikeHit.isCrit) {
-        state.hitStop = Math.max(state.hitStop, 0.05);
-        addCameraShake(state, 0.6);
-      }
+      if (applyDamage(s, finalDamage, state, 0.22)) killed = true;
+      if (isBehind || strikeHit.isCrit) state.hitStop = Math.max(state.hitStop, 0.05);
+      addCameraShake(state, isBehind || strikeHit.isCrit ? 0.6 : 0.28);
     }
 
     return { hit: anyHit, isWeak: hitWeak, killed };
@@ -324,7 +329,6 @@ export function createEnemies(scene, level) {
         if (s.timer <= 0) {
           // Slam impact!
           s.telegraphMat.opacity = 0;
-          addCameraShake(state, 0.48);
 
           const slamRadius = 3.3;
           const pDist = Math.hypot(
@@ -333,14 +337,15 @@ export function createEnemies(scene, level) {
           );
           if (pDist < slamRadius && playerPos.y < 1.2 && !state.run.outcome) {
             state.run.playerHp = Math.max(0, state.run.playerHp - 18);
-            if (state.run.playerHp <= 0) state.run.outcome = 'defeat';
+            addCameraShake(state, 0.48);
           }
 
           const kDist = Math.hypot(
             keeper.getPosition().x - s.root.position.x,
             keeper.getPosition().z - s.root.position.z
           );
-          if (kDist < slamRadius) {
+          if (kDist < slamRadius && state.run.keeperHp > 0) {
+            addCameraShake(state, 0.48);
             keeper.applyDamage(20, state);
           }
 
@@ -373,13 +378,43 @@ export function createEnemies(scene, level) {
   }
 
   function reset() {
-    for (const s of sentinels) scene.remove(s.root);
-    sentinels.length = 0;
-    spawnAll();
+    for (const [index, s] of sentinels.entries()) {
+      const spawn = SENTINEL_SPAWNS[index];
+      s.root.position.set(spawn.x, 0, spawn.z);
+      s.root.rotation.set(0, 0, 0);
+      s.root.visible = true;
+      s.yaw = 0;
+      s.hp = s.maxHp;
+      s.alive = true;
+      s.aiState = 'chase';
+      s.timer = 0;
+      s.hitFlash = 0;
+      s.knockVel.set(0, 0, 0);
+      s.armorMat.color.setHex(0x455061);
+      s.weakMat.emissiveIntensity = 1.9;
+      s.weakPoint.rotation.y = 0;
+      s.telegraphMat.opacity = 0;
+      s.telegraphRing.scale.setScalar(1);
+      s.hpBg.visible = true;
+      s.hpFill.visible = true;
+      s.hpFill.scale.x = 1;
+      s.hpFill.position.x = 0;
+    }
   }
 
   function dispose() {
-    for (const s of sentinels) scene.remove(s.root);
+    const geometries = new Set();
+    const materials = new Set([armorMatBase, coreMatBase, weakMatBase]);
+    for (const s of sentinels) {
+      scene.remove(s.root);
+      s.root.traverse((object) => {
+        if (!object.isMesh) return;
+        geometries.add(object.geometry);
+        materials.add(object.material);
+      });
+    }
+    for (const geometry of geometries) geometry.dispose();
+    for (const material of materials) material.dispose();
     sentinels.length = 0;
   }
 
@@ -387,6 +422,7 @@ export function createEnemies(scene, level) {
     sentinels,
     getWeakPointAnchors,
     applyPlayerStrike,
+    applyDamage,
     update,
     aliveCount,
     reset,

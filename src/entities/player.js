@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { addCameraShake } from '../core/state.js';
+import { createTargeting } from '../core/targeting.js';
 import { PALETTE } from '../core/renderer.js';
 
 /**
@@ -11,7 +11,6 @@ import { PALETTE } from '../core/renderer.js';
 const MOVE_SPEED = 8.4;
 const ACCEL = 26;
 const GRAVITY = 28;
-const GRAPPLE_RANGE = 18.5;
 const GRAPPLE_SPEED = 27.5;
 const GRAPPLE_GAS_COST = 18;
 const GAS_REGEN_PER_SEC = 11;
@@ -133,6 +132,7 @@ export function createPlayer(scene, level) {
   });
   const tetherLine = new THREE.Line(tetherGeo, tetherMat);
   tetherLine.visible = false;
+  tetherLine.frustumCulled = false;
   scene.add(tetherLine);
 
   // Floating lock-on ring on nearest valid grapple anchor
@@ -181,29 +181,30 @@ export function createPlayer(scene, level) {
   const tmpTarget = new THREE.Vector3();
   const tmpNeck = new THREE.Vector3();
 
-  function findBestAnchor(extraTargets = []) {
-    const candidates = [...level.anchors, ...extraTargets];
-    let best = null;
-    let bestScore = Infinity;
+  const sightOrigin = new THREE.Vector3();
+  const sightRay = new THREE.Raycaster();
+  const sightHits = [];
+  const occluders = [];
+  level.group?.updateMatrixWorld(true);
+  level.group?.traverse((object) => {
+    if (object.isMesh && !object.material.transparent) occluders.push(object);
+  });
+  const targeting = createTargeting((origin, target) => {
+    sightOrigin.copy(origin).y += 1;
+    if (target.isExposed && !target.isExposed(sightOrigin)) return false;
+    sightRay.ray.direction.subVectors(target.position, sightOrigin);
+    sightRay.far = sightRay.ray.direction.length() - 0.45;
+    sightRay.ray.direction.normalize();
+    sightRay.ray.origin.copy(sightOrigin);
+    sightHits.length = 0;
+    sightRay.intersectObjects(occluders, false, sightHits);
+    return sightHits.length === 0;
+  });
 
-    const fwdX = Math.sin(facingYaw);
-    const fwdZ = Math.cos(facingYaw);
-
-    for (const a of candidates) {
-      const dx = a.position.x - root.position.x;
-      const dz = a.position.z - root.position.z;
-      const dist = Math.hypot(dx, dz);
-      if (dist > GRAPPLE_RANGE || dist < 1.8) continue;
-
-      const dot = (dx * fwdX + dz * fwdZ) / dist;
-      // Slightly prefer anchors in front of the player
-      const score = dist * (dot > 0.15 ? 0.72 : 1.0);
-      if (score < bestScore) {
-        bestScore = score;
-        best = a;
-      }
-    }
-    return best;
+  function releaseGrapple() {
+    activeAnchor = null;
+    tetherLine.visible = false;
+    critTimer = CRIT_WINDOW_SEC;
   }
 
   function resolveObstacles(pos, bounds, obstacles) {
@@ -276,16 +277,15 @@ export function createPlayer(scene, level) {
 
   function startGrapple(anchor, state) {
     if (!anchor) return false;
-    if (state.run.gas < GRAPPLE_GAS_COST * 0.5) return false;
+    if (state.run.gas < GRAPPLE_GAS_COST) return false;
 
     activeAnchor = anchor;
     grappleTimer = 0.55;
-    state.run.gas = Math.max(0, state.run.gas - GRAPPLE_GAS_COST);
-    addCameraShake(state, 0.28);
+    state.run.gas -= GRAPPLE_GAS_COST;
     return true;
   }
 
-  function triggerStrike(state) {
+  function triggerStrike() {
     if (strikeCooldown > 0) return null;
 
     const isCrit = critTimer > 0 || root.position.y > 0.65;
@@ -314,9 +314,6 @@ export function createPlayer(scene, level) {
     slashMesh.scale.setScalar(isCrit ? 1.38 : 1.0);
     slashMesh.rotation.z = isCrit ? -0.25 : 0.15;
 
-    addCameraShake(state, isCrit ? 0.65 : 0.3);
-    if (isCrit) state.hitStop = 0.045;
-
     const hitPos = root.position
       .clone()
       .add(new THREE.Vector3(Math.sin(facingYaw) * 1.45, 1.0, Math.cos(facingYaw) * 1.45));
@@ -336,8 +333,16 @@ export function createPlayer(scene, level) {
     critTimer = Math.max(0, critTimer - dt);
     lastStrikeHit = null;
 
-    // Find lock-on target
-    lockedAnchor = activeAnchor ?? findBestAnchor(extraAnchors);
+    if (activeAnchor?.type === 'weakpoint') {
+      activeAnchor = extraAnchors.find(({ id }) => id === activeAnchor.id) ?? null;
+      if (!activeAnchor) releaseGrapple();
+    }
+
+    const aim = inp.moveX || inp.moveZ ? inp : (inp.grappleAim ?? inp);
+    lockedAnchor = activeAnchor ?? targeting.select(
+      root.position, aim.moveX, aim.moveZ, facingYaw,
+      [...level.anchors, ...extraAnchors], time, inp.grapplePressed
+    );
     if (lockedAnchor) {
       lockRing.visible = true;
       lockRing.position.copy(lockedAnchor.position);
@@ -356,9 +361,7 @@ export function createPlayer(scene, level) {
     if (inp.grapplePressed) {
       if (activeAnchor) {
         // Early release keeps momentum & activates Momentum Crit window
-        activeAnchor = null;
-        critTimer = CRIT_WINDOW_SEC;
-        tetherLine.visible = false;
+        releaseGrapple();
       } else if (lockedAnchor) {
         startGrapple(lockedAnchor, state);
       }
@@ -366,7 +369,7 @@ export function createPlayer(scene, level) {
 
     // Trigger strike
     if (inp.strikePressed) {
-      triggerStrike(state);
+      triggerStrike();
     }
 
     if (activeAnchor) {
@@ -376,13 +379,11 @@ export function createPlayer(scene, level) {
       const dist = tmpDir.length();
 
       if (dist < 2.2 || grappleTimer <= 0) {
-        activeAnchor = null;
-        tetherLine.visible = false;
-        critTimer = CRIT_WINDOW_SEC;
+        releaseGrapple();
         velocity.y = Math.max(velocity.y, 4.5);
       } else {
         tmpDir.normalize();
-        velocity.lerp(tmpDir.multiplyScalar(GRAPPLE_SPEED), 1 - Math.exp(-16 * dt));
+        velocity.lerp(tmpTarget.copy(tmpDir).multiplyScalar(GRAPPLE_SPEED), 1 - Math.exp(-16 * dt));
         facingYaw = Math.atan2(velocity.x, velocity.z);
 
         // Update tether cable vertices
@@ -396,9 +397,6 @@ export function createPlayer(scene, level) {
         tetherGeo.attributes.position.needsUpdate = true;
         tetherLine.visible = true;
 
-        // Subtle camera lean along grapple pull
-        state.camera.tiltX += (tmpDir.x * 1.4 - state.camera.tiltX) * (1 - Math.exp(-10 * dt));
-        state.camera.tiltZ += (tmpDir.z * 1.4 - state.camera.tiltZ) * (1 - Math.exp(-10 * dt));
       }
     } else {
       tetherLine.visible = false;
@@ -426,10 +424,12 @@ export function createPlayer(scene, level) {
         state.run.gas = Math.min(state.run.maxGas, state.run.gas + GAS_REGEN_PER_SEC * dt);
       }
 
-      // Relax camera tilt back to center
-      state.camera.tiltX *= Math.exp(-8 * dt);
-      state.camera.tiltZ *= Math.exp(-8 * dt);
     }
+
+    // Lead uses the unit pull direction, with one world unit of maximum offset.
+    const leadBlend = 1 - Math.exp(-8 * dt);
+    state.camera.tiltX += ((activeAnchor ? tmpDir.x : 0) - state.camera.tiltX) * leadBlend;
+    state.camera.tiltZ += ((activeAnchor ? tmpDir.z : 0) - state.camera.tiltZ) * leadBlend;
 
     // Apply motion & clamp to courtyard
     root.position.addScaledVector(velocity, dt);
@@ -469,8 +469,35 @@ export function createPlayer(scene, level) {
       isCritReady: critTimer > 0 || root.position.y > 0.65,
       isGrappling: Boolean(activeAnchor),
       hasTarget: Boolean(lockedAnchor),
+      anchorId: (activeAnchor ?? lockedAnchor)?.id ?? null,
       lastStrikeWasCrit,
     };
+  }
+
+  function reset() {
+    root.position.copy(level.playerSpawn);
+    velocity.set(0, 0, 0);
+    facingYaw = Math.PI;
+    bodyGroup.rotation.set(0, facingYaw, 0);
+    bodyGroup.position.y = 0;
+    activeAnchor = null;
+    lockedAnchor = null;
+    targeting.reset();
+    grappleTimer = 0;
+    critTimer = 0;
+    strikeCooldown = 0;
+    strikeTimer = 0;
+    lastStrikeWasCrit = false;
+    lastStrikeHit = null;
+    tetherLine.visible = false;
+    lockRing.visible = false;
+    slashMesh.visible = false;
+    scarfNodes.forEach((node, i) => {
+      node.copy(root.position);
+      node.y += 1.38;
+      node.z += 0.28 + i * 0.24;
+    });
+    updateScarf(0, 0);
   }
 
   function dispose() {
@@ -484,8 +511,11 @@ export function createPlayer(scene, level) {
     root,
     velocity,
     update,
+    reset,
+    canStrike: (dt = 0) => strikeCooldown <= dt,
     dispose,
     getPosition: () => root.position,
     isGrappling: () => Boolean(activeAnchor),
+    getLockPosition: () => (activeAnchor ?? lockedAnchor)?.position,
   };
 }

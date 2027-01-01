@@ -1,188 +1,177 @@
-/**
- * Unified Desktop + Mobile Touch Input Controller.
- * Desktop: WASD / Arrows, Shift/Space (Grapple), E/J (Strike), Q (Hold/Go)
- * Touch: Left virtual joystick + right action buttons
- */
+const ACTIONS = {
+  ShiftLeft: 'grapple',
+  ShiftRight: 'grapple',
+  Space: 'grapple',
+  KeyE: 'strike',
+  KeyJ: 'strike',
+  KeyQ: 'posture',
+};
+const MOVEMENT = new Set(['KeyA', 'KeyD', 'KeyW', 'KeyS', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
+const BUFFER_MS = 150;
+const JOYSTICK_RADIUS = 44;
+const DEAD_ZONE = 7;
 
-export function createInputController() {
+export function createInputController({
+  keyboard = window,
+  document: doc = document,
+  now = () => performance.now(),
+} = {}) {
   const keys = new Set();
-  const prevActions = { grapple: false, strike: false, posture: false };
-  const touchActions = { grapple: false, strike: false, posture: false };
+  const queues = { grapple: [], strike: [], posture: [] };
+  const bindings = new AbortController();
+  const joyZone = doc.getElementById('joystick-zone');
+  const joyKnob = doc.getElementById('joystick-knob');
+  let enabled = true;
+  let joystick = null;
+  let joyX = 0;
+  let joyZ = 0;
+  const touchButtons = [];
 
-  let joyVec = { x: 0, y: 0 };
-  let activePointerId = null;
-  let joyOrigin = { x: 0, y: 0 };
-
-  const touchRoot = document.getElementById('touch-controls');
-  const joyZone = document.getElementById('joystick-zone');
-  const joyKnob = document.getElementById('joystick-knob');
-  const btnGrapple = document.getElementById('btn-grapple');
-  const btnStrike = document.getElementById('btn-strike');
-  const btnPosture = document.getElementById('btn-posture');
-
-  const isTouchDevice =
-    'ontouchstart' in window || navigator.maxTouchPoints > 0;
-  if (isTouchDevice && touchRoot) {
-    touchRoot.classList.add('active');
-    touchRoot.setAttribute('aria-hidden', 'false');
+  function listen(target, event, callback) {
+    target?.addEventListener(event, callback, { signal: bindings.signal });
   }
 
-  function onKeyDown(e) {
-    const code = e.code;
-    if (
-      [
-        'ArrowUp',
-        'ArrowDown',
-        'ArrowLeft',
-        'ArrowRight',
-        'Space',
-      ].includes(code)
-    ) {
-      e.preventDefault();
-    }
+  function enqueue(action) {
+    queues[action].push({ timestamp: now(), aim: action === 'grapple' ? readMovement() : null });
+  }
+
+  listen(keyboard, 'keydown', (event) => {
+    const { code, repeat, target } = event;
+    const action = ACTIONS[code];
+    if (!enabled || event.defaultPrevented || (!action && !MOVEMENT.has(code))) return;
+    if (target?.closest?.('button, input, select, textarea, [contenteditable]') &&
+        (code === 'Space' || !action)) return;
+    event.preventDefault();
+    if (repeat || keys.has(code)) return;
     keys.add(code);
-  }
-
-  function onKeyUp(e) {
-    keys.delete(e.code);
-  }
-
-  function clearInputs() {
-    keys.clear();
-    touchActions.grapple = false;
-    touchActions.strike = false;
-    touchActions.posture = false;
-    joyVec = { x: 0, y: 0 };
-    if (joyKnob) joyKnob.style.transform = 'translate3d(0, 0, 0)';
-  }
-
-  window.addEventListener('keydown', onKeyDown, { passive: false });
-  window.addEventListener('keyup', onKeyUp);
-  window.addEventListener('blur', clearInputs);
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) clearInputs();
+    if (action) enqueue(action);
   });
+  listen(keyboard, 'keyup', (event) => keys.delete(event.code));
+  listen(keyboard, 'blur', clear);
+  listen(doc, 'visibilitychange', () => { if (doc.hidden) clear(); });
 
-  // Virtual joystick bindings
-  const MAX_RADIUS = 44;
+  function positionKnob(x, y) {
+    if (joyKnob) joyKnob.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+  }
 
-  function onJoyStart(e) {
-    if (activePointerId !== null) return;
-    activePointerId = e.pointerId;
+  function moveJoystick(event) {
+    if (event.pointerId !== joystick?.id) return;
+    const dx = event.clientX - joystick.x;
+    const dy = event.clientY - joystick.y;
+    const distance = Math.hypot(dx, dy);
+    const knobScale = distance ? Math.min(1, JOYSTICK_RADIUS / distance) : 0;
+    const magnitude = Math.max(0, (Math.min(distance, JOYSTICK_RADIUS) - DEAD_ZONE) /
+      (JOYSTICK_RADIUS - DEAD_ZONE));
+    const moveScale = distance ? magnitude / distance : 0;
+    joyX = dx * moveScale;
+    joyZ = dy * moveScale;
+    positionKnob(dx * knobScale, dy * knobScale);
+  }
+
+  function resetJoystick() {
+    const id = joystick?.id;
+    joystick = null;
+    joyX = 0;
+    joyZ = 0;
+    positionKnob(0, 0);
+    if (joyZone?.hasPointerCapture?.(id)) joyZone.releasePointerCapture(id);
+  }
+
+  listen(joyZone, 'pointerdown', (event) => {
+    if (!enabled || joystick || event.button !== 0) return;
     const rect = joyZone.getBoundingClientRect();
-    joyOrigin = {
-      x: rect.left + rect.width / 2,
-      y: rect.top + rect.height / 2,
-    };
-    joyZone.setPointerCapture?.(e.pointerId);
-    updateJoystick(e.clientX, e.clientY);
+    joystick = { id: event.pointerId, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    joyZone.setPointerCapture?.(event.pointerId);
+    moveJoystick(event);
+  });
+  listen(joyZone, 'pointermove', moveJoystick);
+  const releaseEvents = ['pointerup', 'pointercancel', 'lostpointercapture'];
+  for (const event of releaseEvents) {
+    listen(joyZone, event, (pointer) => {
+      if (pointer.pointerId === joystick?.id) resetJoystick();
+    });
   }
 
-  function onJoyMove(e) {
-    if (e.pointerId !== activePointerId) return;
-    updateJoystick(e.clientX, e.clientY);
-  }
-
-  function onJoyEnd(e) {
-    if (e.pointerId !== activePointerId) return;
-    activePointerId = null;
-    joyVec = { x: 0, y: 0 };
-    if (joyKnob) joyKnob.style.transform = 'translate3d(0, 0, 0)';
-  }
-
-  function updateJoystick(clientX, clientY) {
-    const dx = clientX - joyOrigin.x;
-    const dy = clientY - joyOrigin.y;
-    const dist = Math.hypot(dx, dy);
-    const clamped = Math.min(dist, MAX_RADIUS);
-    const nx = dist > 0.001 ? dx / dist : 0;
-    const ny = dist > 0.001 ? dy / dist : 0;
-
-    joyVec.x = (nx * clamped) / MAX_RADIUS;
-    joyVec.y = (ny * clamped) / MAX_RADIUS;
-
-    if (joyKnob) {
-      joyKnob.style.transform = `translate3d(${nx * clamped}px, ${
-        ny * clamped
-      }px, 0)`;
+  for (const action of Object.keys(queues)) {
+    const button = doc.getElementById(`btn-${action}`);
+    if (!button) continue;
+    let pointerId = null;
+    function release() {
+      const id = pointerId;
+      pointerId = null;
+      button.classList.remove('pressed');
+      if (button.hasPointerCapture?.(id)) button.releasePointerCapture(id);
     }
+    touchButtons.push(release);
+    listen(button, 'pointerdown', (event) => {
+      if (!enabled || pointerId !== null || event.button !== 0) return;
+      event.preventDefault();
+      pointerId = event.pointerId;
+      button.setPointerCapture?.(pointerId);
+      button.classList.add('pressed');
+      enqueue(action);
+    });
+    for (const event of releaseEvents) {
+      listen(button, event, (pointer) => {
+        if (pointer.pointerId === pointerId) release();
+      });
+    }
+    listen(button, 'click', (event) => {
+      // Keyboard and assistive activation have no pointerdown.
+      if (enabled && event.detail === 0) enqueue(action);
+    });
   }
 
-  if (joyZone) {
-    joyZone.addEventListener('pointerdown', onJoyStart);
-    joyZone.addEventListener('pointermove', onJoyMove);
-    joyZone.addEventListener('pointerup', onJoyEnd);
-    joyZone.addEventListener('pointercancel', onJoyEnd);
+  function clear() {
+    keys.clear();
+    for (const queue of Object.values(queues)) queue.length = 0;
+    resetJoystick();
+    for (const release of touchButtons) release();
   }
 
-  function bindTouchButton(el, key) {
-    if (!el) return;
-    const down = (e) => {
-      e.preventDefault();
-      touchActions[key] = true;
-      el.classList.add('pressed');
-    };
-    const up = () => {
-      touchActions[key] = false;
-      el.classList.remove('pressed');
-    };
-    el.addEventListener('pointerdown', down);
-    el.addEventListener('pointerup', up);
-    el.addEventListener('pointercancel', up);
-    el.addEventListener('pointerleave', up);
+  function setEnabled(next) {
+    if (enabled !== next) clear();
+    enabled = next;
   }
 
-  bindTouchButton(btnGrapple, 'grapple');
-  bindTouchButton(btnStrike, 'strike');
-  bindTouchButton(btnPosture, 'posture');
+  function readMovement() {
+    const moveX = joyX + Number(keys.has('KeyD') || keys.has('ArrowRight')) -
+      Number(keys.has('KeyA') || keys.has('ArrowLeft'));
+    const moveZ = joyZ + Number(keys.has('KeyS') || keys.has('ArrowDown')) -
+      Number(keys.has('KeyW') || keys.has('ArrowUp'));
+    const length = Math.max(1, Math.hypot(moveX, moveZ));
+    return { moveX: moveX / length, moveZ: moveZ / length };
+  }
 
-  function sample() {
-    let moveX = joyVec.x;
-    let moveZ = joyVec.y;
+  function sample(ready = {}, previousFrame = Infinity) {
+    const movement = readMovement();
+    // A press arriving between two slow frames gets one chance to be consumed.
+    // Presses already waiting on recovery still expire after the normal window.
+    const cutoff = Math.min(now() - BUFFER_MS, previousFrame);
 
-    if (keys.has('KeyA') || keys.has('ArrowLeft')) moveX -= 1;
-    if (keys.has('KeyD') || keys.has('ArrowRight')) moveX += 1;
-    if (keys.has('KeyW') || keys.has('ArrowUp')) moveZ -= 1;
-    if (keys.has('KeyS') || keys.has('ArrowDown')) moveZ += 1;
-
-    const len = Math.hypot(moveX, moveZ);
-    if (len > 1) {
-      moveX /= len;
-      moveZ /= len;
+    function take(action) {
+      const queue = queues[action];
+      while (queue.length && queue[0].timestamp < cutoff) queue.shift();
+      return ready[action] === false ? undefined : queue.shift();
     }
 
-    const grappleDown =
-      touchActions.grapple ||
-      keys.has('ShiftLeft') ||
-      keys.has('ShiftRight') ||
-      keys.has('Space');
-    const strikeDown =
-      touchActions.strike || keys.has('KeyE') || keys.has('KeyJ');
-    const postureDown = touchActions.posture || keys.has('KeyQ');
-
-    const snapshot = {
-      moveX,
-      moveZ,
-      grappleDown,
-      strikeDown,
-      postureDown,
-      grapplePressed: grappleDown && !prevActions.grapple,
-      strikePressed: strikeDown && !prevActions.strike,
-      posturePressed: postureDown && !prevActions.posture,
+    const grapple = take('grapple');
+    return {
+      ...movement,
+      grapplePressed: Boolean(grapple),
+      grappleAim: grapple?.aim,
+      strikePressed: Boolean(take('strike')),
+      posturePressed: Boolean(take('posture')),
     };
-
-    prevActions.grapple = grappleDown;
-    prevActions.strike = strikeDown;
-    prevActions.posture = postureDown;
-
-    return snapshot;
   }
 
-  function dispose() {
-    window.removeEventListener('keydown', onKeyDown);
-    window.removeEventListener('keyup', onKeyUp);
-    window.removeEventListener('blur', clearInputs);
-  }
-
-  return { sample, dispose };
+  return {
+    sample,
+    clear,
+    setEnabled,
+    dispose() {
+      bindings.abort();
+      clear();
+    },
+  };
 }

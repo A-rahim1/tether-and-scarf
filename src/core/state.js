@@ -7,6 +7,7 @@
 export const PHASES = Object.freeze({
   PREP: 'prep',
   EXECUTE: 'execute',
+  PAUSE: 'pause',
   DEBRIEF: 'debrief',
 });
 
@@ -17,7 +18,7 @@ export const POSTURES = Object.freeze({
 
 export function createInitialState(saved = null) {
   return {
-    phase: PHASES.EXECUTE, // Starts directly in courtyard during Part 1–3
+    phase: PHASES.PREP,
     districtIndex: saved?.districtIndex ?? 1,
     supplyShards: saved?.supplyShards ?? 3,
     upgrades: {
@@ -38,6 +39,7 @@ export function createInitialState(saved = null) {
       maxKeeperHp: 100,
       posture: POSTURES.FOLLOW,
       gateProgress: 0, // 0..1
+      gateOpening: 0,
       sentinelsDefeated: 0,
       outcome: null, // 'victory' | 'defeat' | null
     },
@@ -94,13 +96,34 @@ export function resetRunState(state) {
     maxKeeperHp: 100,
     posture: POSTURES.FOLLOW,
     gateProgress: 0,
+    gateOpening: 0,
     sentinelsDefeated: 0,
     outcome: null,
   };
+  Object.assign(state.camera, { targetX: 0, targetY: 0, targetZ: 0, shake: 0, tiltX: 0, tiltZ: 0 });
   state.hitStop = 0;
   emitStateChange(state, 'resetRun');
 }
 
 export function addCameraShake(state, amount) {
-  state.camera.shake = Math.min(1.2, Math.max(state.camera.shake, amount));
+  state.camera.shake = Math.min(0.6, Math.max(state.camera.shake, amount));
+}
+
+export const GATE_OPEN_SECONDS = 1.1;
+
+export function advanceRunClock(state, dt) {
+  if (state.phase === PHASES.EXECUTE && !state.run.outcome) state.run.elapsed += dt;
+}
+
+export function settleRun(state) {
+  const { run } = state;
+  if (state.phase !== PHASES.EXECUTE || run.outcome) return null;
+
+  // Damage and door motion settle together. Lethal damage takes priority on a tie.
+  if (run.playerHp <= 0 || run.keeperHp <= 0) {
+    run.outcome = 'defeat';
+  } else if (run.gateOpening >= GATE_OPEN_SECONDS) {
+    run.outcome = 'victory';
+  }
+  return run.outcome;
 }
