@@ -19,7 +19,7 @@ export function selectSession(search, browserStorage) {
 }
 
 export function createSession({
-  root, touchRoot, storage, campaign, lighting, isTouch,
+  root, touchRoot, storage, campaign, lighting, isTouch, isRework,
   state, view, audio, fx, input, invalidate, loadPlayerModel,
 }) {
   const loaded = storage.read();
@@ -32,7 +32,7 @@ export function createSession({
   let pendingOutcome = null;
   const i18n = createI18n(save.language);
   const { t } = i18n;
-  const owner = createMissionOwner(view.scene, state, campaign);
+  const owner = createMissionOwner(view.scene, state, campaign, isRework);
   let loading = null;
 
   function notice() {
@@ -76,15 +76,16 @@ export function createSession({
   function clueNearby(mission) {
     if (!mission || mission.clueRead || state.run.gateOpening > 0) return false;
     const point = mission.level.clue;
+    if (!point) return false;
     const pos = mission.player.getPosition();
     return Math.hypot(point.x - pos.x, point.z - pos.z) <= 2.6;
   }
 
   function updateHud(dt = 0) {
     const mission = owner.current;
-    hud.update(state, mission?.enemies.aliveCount() ?? 0, dt,
+    hud.update(state, mission?.enemies?.aliveCount() ?? 0, dt,
       mission ? view.offscreenLockDirection(mission.player.getLockPosition()) : '',
-      mission?.objective, clueNearby(mission), (mission?.level.coverNodes.length ?? 0) > 1);
+      mission?.objective, clueNearby(mission), (mission?.level.coverNodes.length ?? 0) > 1, Boolean(mission?.level.district));
   }
 
   function renderPhase() {
@@ -160,7 +161,10 @@ export function createSession({
     reward = 0;
     pendingOutcome = null;
     const { level } = mission;
-    const deployment = campaign.prepareDeployment(mission, state, save.decisions, withOpening);
+    const isPier = Boolean(level.district);
+    const deployment = isPier ? { treatment: 'dusk' } :
+      campaign.prepareDeployment(mission, state, save.decisions, withOpening);
+    if (isPier) withOpening = false;
     view.setTreatment(lighting ?? deployment.treatment);
     state.camera.targetX = level.playerSpawn.x;
     state.camera.targetZ = level.playerSpawn.z;
@@ -168,7 +172,7 @@ export function createSession({
 
     function startPlay() {
       showPhase(PHASES.EXECUTE);
-      hud.showHint(isTouch ? 'touchControls' : 'desktopControls');
+      hud.showHint(isPier ? 'pierControls' : isTouch ? 'touchControls' : 'desktopControls');
     }
     function afterOpening() {
       if (deployment.chooseBeforePlay) choose(mission, startPlay);
@@ -308,7 +312,8 @@ export function createSession({
   function advance(dt, previousFrame) {
     const mission = simulation.advance(dt, previousFrame);
     if (!mission) return;
-    mission.level.update(mission.elapsed, mission.player.getPosition());
+    if (mission.level.district) mission.level.update(mission.elapsed, mission.keeperPosition, mission.keeperRoute.arrived);
+    else mission.level.update(mission.elapsed, mission.player.getPosition());
     fx.update(dt);
     view.updateCamera(state.camera, dt);
     updateHud(dt);

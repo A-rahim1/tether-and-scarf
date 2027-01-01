@@ -166,7 +166,7 @@ function injectHudStyles() {
       line-height: 1.25;
       max-width: 100%;
     }
-    .hud-orders[hidden], .hud-hint[hidden] { display: none; }
+    .hud-meter[hidden], .hud-pill[hidden], .hud-orders[hidden], .hud-hint[hidden] { display: none; }
     .hud-order-name { display: block; font-weight: 800; color: #ffd596; }
     .hud-momentum { color: #ffd596; font-weight: 800; }
     .hud-toast {
@@ -366,11 +366,14 @@ export function createHud({ i18n, onPause, onToggleMute, onSelectPlacement, onCl
     toastEl.classList.remove('visible');
   }
 
-  function update(state, aliveSentinels, dt, offscreenLock = '', objective = '', clueAvailable = false, canChangeCover = true) {
+  function update(state, aliveSentinels, dt, offscreenLock = '', objective = '', clueAvailable = false, canChangeCover = true, isPier = false) {
     const visible = state.phase === PHASES.EXECUTE;
     wrap.classList.toggle('hidden', !visible);
     if (!visible) return;
 
+    keeperTxt.closest('.hud-meter').hidden = isPier;
+    sentinelsTxt.hidden = isPier;
+    posturePill.hidden = isPier;
     const hpPct = Math.max(0, (state.run.playerHp / state.run.maxPlayerHp) * 100);
     const kpPct = Math.max(0, (state.run.keeperHp / state.run.maxKeeperHp) * 100);
     const gasPct = Math.max(0, (state.run.gas / state.run.maxGas) * 100);

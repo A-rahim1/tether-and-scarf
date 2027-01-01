@@ -1,4 +1,8 @@
 export default {
+  pierSteps: 'ঘাটের সিঁড়ি · তালায় পৌঁছাও',
+  pierReached: 'ঘাটের সিঁড়ি · তালায় পৌঁছেছ',
+  pierControls: 'পিতলের চিহ্ন ধরে সিঁড়ি বেয়ে ওঠো, অথবা সেতুর নিচ দিয়ে ঘাটের পথে যাও।',
+  pierRecovered: 'ঘাটে ফিরে এসেছ',
   "title": "বন্ধন ও লাল মাফলার",
   "language": "ভাষা বেছে নাও",
   "changeLanguage": "English",

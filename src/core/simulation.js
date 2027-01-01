@@ -16,6 +16,15 @@ export function createSimulation({ state, owner, input, audio, fx, hud, onOutcom
       return;
     }
 
+    if (level.district) {
+      const status = player.update(inp, state, elapsedTime, dt);
+      if (status.grappleStarted) audio.playGrapple();
+      if (status.swingStarted) audio.playSlash();
+      if (status.recovered) hud.showToast('pierRecovered', 1.8);
+      owner.advance(mission, dt);
+      return;
+    }
+
     if (inp.placementPressed || placementRequested) {
       keeper.selectAlternative(state);
       placementRequested = false;

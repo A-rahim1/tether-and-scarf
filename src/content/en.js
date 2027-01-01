@@ -1,4 +1,8 @@
 export default {
+  pierSteps: 'Pier Steps · Reach the lock',
+  pierReached: 'Pier Steps · Lock reached',
+  pierControls: 'Take the brass-marked stairs or follow the lower quay beneath the span.',
+  pierRecovered: 'Returned to the pier',
   "title": "Tether & Scarf",
   "language": "Choose your language",
   "changeLanguage": "বাংলা",

@@ -6,6 +6,8 @@ import { createContactShadow } from './contactShadow.js';
 import {
   assistStrike, createCombat, MOMENTUM_WINDOW, STRIKE_HALF_ARC, STRIKE_HEIGHT, STRIKE_REACH,
 } from './combat.js';
+import { segmentEntry } from '../world/surfaces.js';
+import { moveOnSurfaces } from './movement.js';
 import { createScarf } from './scarf.js';
 
 /**
@@ -95,16 +97,24 @@ export function createPlayer(scene, level, model = createCharacterModel('vanguar
   const tmpTarget = new THREE.Vector3();
 
   const sightOrigin = new THREE.Vector3();
+  const sightOriginForRay = new THREE.Vector3();
   const sightRay = new THREE.Raycaster();
   const sightHits = [];
   const occluders = level.occluders ?? [];
   level.group?.updateMatrixWorld(true);
-  if (!level.occluders) {
+  if (!level.occluders && !level.surfaces) {
     level.group?.traverse((object) => {
       if (object.isMesh && !object.material.transparent) occluders.push(object);
     });
   }
   function visible(origin, position, endpoint = 0.12) {
+    if (level.surfaces) {
+      sightOriginForRay.subVectors(position, origin);
+      const length = sightOriginForRay.length();
+      if (length <= endpoint) return true;
+      sightOriginForRay.multiplyScalar(1 - endpoint / length).add(origin);
+      return !level.surfaces.volumes.some((box) => segmentEntry(origin, sightOriginForRay, box) < 1);
+    }
     sightRay.ray.direction.subVectors(position, origin);
     sightRay.far = Math.max(0, sightRay.ray.direction.length() - endpoint);
     sightRay.ray.direction.normalize();
@@ -161,7 +171,9 @@ export function createPlayer(scene, level, model = createCharacterModel('vanguar
     return true;
   }
 
-  const groundAt = (x, z) => level.groundHeight?.(x, z) ?? 0;
+  const groundAt = (x, z, y = root.position.y) => level.surfaces
+    ? level.surfaces.support(x, z, y)?.maxY ?? level.district.fallY
+    : level.groundHeight?.(x, z) ?? 0;
 
   function update(inp, state, time, dt, extraAnchors = [], targets = []) {
     let swing = combat.advance(dt);
@@ -250,22 +262,34 @@ export function createPlayer(scene, level, model = createCharacterModel('vanguar
 
     // Sweep the feet against obstacle footprints, sliding along blocked axes.
     const pos = root.position;
-    const x = pos.x + velocity.x * dt;
-    const z = pos.z + velocity.z * dt;
-    const y = pos.y + velocity.y * dt;
-    if (clearMotion(pos, x, y, z)) {
-      pos.x = x;
-      pos.z = z;
+    let recovered = false;
+    if (level.surfaces) {
+      recovered = moveOnSurfaces(level.surfaces, pos, velocity, dt, level.district.fallY, level.playerSpawn);
+      if (recovered) {
+        reset();
+        swing = null;
+      } else if (activeAnchor && Math.hypot(velocity.x, velocity.y, velocity.z) < 0.1) {
+        releaseGrapple();
+      }
     } else {
-      if (clearMotion(pos, x, y, pos.z)) pos.x = x;
-      else velocity.x = 0;
-      if (clearMotion(pos, pos.x, y, z)) pos.z = z;
-      else velocity.z = 0;
-      if (activeAnchor && (velocity.x === 0 || velocity.z === 0)) releaseGrapple(2.5);
+      const x = pos.x + velocity.x * dt;
+      const z = pos.z + velocity.z * dt;
+      const y = pos.y + velocity.y * dt;
+      if (clearMotion(pos, x, y, z)) {
+        pos.x = x;
+        pos.z = z;
+      } else {
+        if (clearMotion(pos, x, y, pos.z)) pos.x = x;
+        else velocity.x = 0;
+        if (clearMotion(pos, pos.x, y, z)) pos.z = z;
+        else velocity.z = 0;
+        if (activeAnchor && (velocity.x === 0 || velocity.z === 0)) releaseGrapple(2.5);
+      }
+      const floor = groundAt(pos.x, pos.z);
+      pos.y = Math.max(floor, y);
+      if (pos.y <= floor) velocity.y = 0;
     }
     const ground = groundAt(pos.x, pos.z);
-    pos.y = Math.max(ground, y);
-    if (pos.y <= ground) velocity.y = 0;
 
     const lock = activeAnchor ?? (lockedAnchor?.id !== lastReleasedId || critTimer <= 0 ? lockedAnchor : null);
     lockedAnchor = lock;
@@ -312,7 +336,7 @@ export function createPlayer(scene, level, model = createCharacterModel('vanguar
     state.camera.targetZ = root.position.z;
 
     return {
-      swing, strikeOrigin, swingStarted, grappleStarted,
+      swing, strikeOrigin, swingStarted, grappleStarted, recovered,
       isCritReady: critTimer > 0 || Boolean(activeAnchor),
       isGrappling: Boolean(activeAnchor),
       anchorId: (activeAnchor ?? lockedAnchor)?.id ?? null,

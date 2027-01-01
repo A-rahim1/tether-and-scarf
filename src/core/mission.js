@@ -1,4 +1,5 @@
-import { createNavigation } from './navigation.js';
+import { districts } from '../world/registry.js';
+import { createGroundRoute, createNavigation } from './navigation.js';
 import { resetRunState } from './state.js';
 import { createPlayer } from '../entities/player.js';
 import { createKeeper } from '../entities/keeper.js';
@@ -6,7 +7,7 @@ import { createEnemies } from '../entities/enemies.js';
 import { createSquad } from '../entities/squad.js';
 import { legacyMission } from '../legacy/mission.js';
 
-export function createMissionOwner(scene, state, campaign = legacyMission) {
+export function createMissionOwner(scene, state, campaign = legacyMission, isRework = false) {
   let current = null;
 
   function dispose() {
@@ -20,6 +21,16 @@ export function createMissionOwner(scene, state, campaign = legacyMission) {
     dispose();
     state.upgrades = checkpoint.upgrades;
     resetRunState(state);
+    if (isRework && checkpoint.chapter === 1) {
+      const level = districts.q1.build(scene);
+      const player = createPlayer(scene, level, playerModel);
+      const keeperPosition = level.keeperSpawn.clone();
+      current = {
+        level, player, keeperPosition, keeperRoute: createGroundRoute(level.district.keeperRoute),
+        elapsed: 0, parts: [player, level], objective: level.meta.objective,
+      };
+      return current;
+    }
     const level = campaign.loadLevel(checkpoint.chapter, scene);
     const navigation = createNavigation(level);
     const player = createPlayer(scene, level, playerModel);
@@ -45,6 +56,16 @@ export function createMissionOwner(scene, state, campaign = legacyMission) {
 
   function advance(mission, dt) {
     if (!mission || mission !== current) return null;
+    if (mission.level.district) {
+      const position = mission.player.getPosition();
+      mission.keeperRoute.advance(mission.keeperPosition, position, dt);
+      const { gatePos } = mission.level;
+      if (mission.keeperRoute.arrived && position.distanceTo(gatePos) <= 2.5 && !state.run.gateProgress) {
+        state.run.gateProgress = 1;
+        mission.objective = 'pierReached';
+      }
+      return null;
+    }
     return campaign.advance(mission, dt, state);
   }
 
