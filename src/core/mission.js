@@ -1,4 +1,5 @@
-import { districts } from '../world/registry.js';
+import { PIER_LOCK, QUAY_ENTRY } from '../content/v2/chapters.js';
+import { districtForCheckpoint } from '../world/registry.js';
 import { createGroundRoute, createNavigation } from './navigation.js';
 import { resetRunState } from './state.js';
 import { createPlayer } from '../entities/player.js';
@@ -18,16 +19,21 @@ export function createMissionOwner(scene, state, campaign = legacyMission, isRew
 
   function start(checkpoint, playerModel) {
     if (!checkpoint) return null;
+    const districtCheckpoint = checkpoint.checkpointId ? checkpoint : QUAY_ENTRY;
+    const district = isRework && checkpoint.chapter === 1 ? districtForCheckpoint(districtCheckpoint) : null;
+    if (isRework && !district) return null;
     dispose();
     state.upgrades = checkpoint.upgrades;
     resetRunState(state);
-    if (isRework && checkpoint.chapter === 1) {
-      const level = districts.q1.build(scene);
+    if (district) {
+      const level = district.build(scene, districtCheckpoint.checkpointId);
+      const atLock = districtCheckpoint.checkpointId === PIER_LOCK.checkpointId;
+      if (atLock) state.run.gateProgress = 1;
       const player = createPlayer(scene, level, playerModel);
       const keeperPosition = level.keeperSpawn.clone();
       current = {
-        level, player, keeperPosition, keeperRoute: createGroundRoute(level.district.keeperRoute),
-        elapsed: 0, parts: [player, level], objective: level.meta.objective,
+        level, player, keeperPosition, keeperRoute: createGroundRoute(level.keeperRoute),
+        elapsed: 0, parts: [player, level], objective: atLock ? 'pierReached' : level.meta.objective,
       };
       return current;
     }
@@ -59,10 +65,13 @@ export function createMissionOwner(scene, state, campaign = legacyMission, isRew
     if (mission.level.district) {
       const position = mission.player.getPosition();
       mission.keeperRoute.advance(mission.keeperPosition, position, dt);
-      const { gatePos } = mission.level;
-      if (mission.keeperRoute.arrived && position.distanceTo(gatePos) <= 2.5 && !state.run.gateProgress) {
+      const { gatePos, surfaces } = mission.level;
+      if (!state.run.gateProgress && mission.keeperRoute.arrived && position.distanceTo(gatePos) <= 2.5 &&
+          !mission.player.isGrappling() && mission.player.velocity.y === 0 &&
+          surfaces.support(position.x, position.z, position.y)?.maxY === position.y) {
         state.run.gateProgress = 1;
         mission.objective = 'pierReached';
+        mission.checkpointReached = true;
       }
       return null;
     }

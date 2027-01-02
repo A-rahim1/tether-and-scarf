@@ -1,5 +1,6 @@
 import { PHASES } from '../core/state.js';
 import { LOADOUTS } from '../content/loadouts.js';
+import { PIER_LOCK } from '../content/v2/chapters.js';
 
 /**
  * Tactical Prep & Debrief overlays mounted inside #overlay-root.
@@ -249,8 +250,9 @@ export function createOverlayManager(root, i18n, handlers, notice, isRework = fa
     root.querySelector('[data-first]').focus();
   }
 
-  function renderPrep(save, chapter) {
-    const isPier = isRework && chapter === 1;
+  function renderPrep(save, chapter, failedWrite) {
+    const isPier = isRework;
+    const atLock = isPier && save.campaign.checkpoint.checkpointId === PIER_LOCK.checkpointId;
     const chapterTitle = (id) => t(isRework && id === 1 ? 'pierName' : 'chapter' + id);
     const loadoutGroup = (slot) => `
       <h2 class="ts-slot">${t(slot)}</h2>
@@ -268,11 +270,11 @@ export function createOverlayManager(root, i18n, handlers, notice, isRework = fa
     panel(`
       <div class="ts-kicker">${t('prep')} · ${t('chapter', { number: chapter })}</div>
       <h1 class="ts-title">${chapterTitle(chapter)}</h1>
-      <p class="ts-intel">${t(isPier ? 'pierIntel' : 'intel' + chapter)}</p>
+      <p class="ts-intel">${t(isPier ? (atLock ? 'pierContinueIntel' : 'pierIntel') : 'intel' + chapter)}</p>
       ${notice()}
-      <select id="chapter-select" aria-label="${t('chapterSelect')}">
+      ${isPier ? '' : `<select id="chapter-select" aria-label="${t('chapterSelect')}">
         ${save.unlocked.map((id) => `<option value="${id}" ${id === chapter ? 'selected' : ''}>${chapterTitle(id)}</option>`).join('')}
-      </select>
+      </select>`}
       <div class="ts-shard-row"><span>${t('shards')}</span><span id="prep-shards">${number(save.supplyShards)}</span></div>
       ${isPier ? '' : loadoutGroup('support')}
       ${loadoutGroup('equipment')}
@@ -281,13 +283,17 @@ export function createOverlayManager(root, i18n, handlers, notice, isRework = fa
       <div class="ts-actions">
         <button class="ts-btn-reset" id="btn-reset-save">${t('reset')}</button>
         ${languageButton()}
-        <button class="ts-btn-primary" id="btn-deploy">${t(!isPier && save.completed.includes(chapter) ? 'replay' : 'deploy')}</button>
+        ${failedWrite ? `<button class="ts-btn-secondary" id="btn-save-retry">${t('saveRetry')}</button>` : ''}
+        <button class="ts-btn-primary" id="btn-deploy">${t(isPier ? (atLock ? 'pierContinue' : 'deploy') :
+          save.completed.includes(chapter) ? 'replay' : 'deploy')}</button>
       </div>`, true);
 
-    root.querySelector('#chapter-select').onchange = (event) => {
+    const chapterSelect = root.querySelector('#chapter-select');
+    if (chapterSelect) chapterSelect.onchange = (event) => {
       handlers.select(Number(event.target.value));
       root.querySelector('#chapter-select').focus();
     };
+    bind('#btn-save-retry', handlers.retrySave);
     bind('[data-upgrade]', (button) => {
       handlers.equip(button.dataset.upgrade);
       root.querySelector(`[data-upgrade="${button.dataset.upgrade}"]`)?.focus();
@@ -348,7 +354,7 @@ export function createOverlayManager(root, i18n, handlers, notice, isRework = fa
   return {
     sync(state, save, chapter, reward, failedWrite, failedLoad) {
       if (state.phase === PHASES.LANGUAGE) chooseLanguage();
-      else if (state.phase === PHASES.PREP) renderPrep(save, chapter);
+      else if (state.phase === PHASES.PREP) renderPrep(save, chapter, failedWrite);
       else if (state.phase === PHASES.LOADING) renderLoading(failedLoad);
       else if (state.phase === PHASES.DEBRIEF) renderDebrief(state, save, chapter, reward, failedWrite);
       else root.replaceChildren();

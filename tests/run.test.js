@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Scene, Vector3 } from 'three';
-import { changePlayableSave, commitDecision, recordOutcome } from '../src/core/campaign.js';
+import { changePlayableSave, createCampaignDeployment, commitDecision, recordOutcome } from '../src/core/campaign.js';
 import { createMissionOwner } from '../src/core/mission.js';
+import { PIER_LOCK, QUAY_ENTRY } from '../src/content/v2/chapters.js';
+import { recordPierMeeting } from '../src/core/campaignProgress.js';
 import { CAMPAIGN_STORAGE_KEY, getDefaultSave, STORAGE_KEY } from '../src/core/saveService.js';
 import { selectSession } from '../src/core/session.js';
 import { createSimulation, MAX_FRAME_TIME } from '../src/core/simulation.js';
@@ -223,5 +225,49 @@ test('a retried mission uses one input sample per frame and ignores stale dispat
   simulation.advance(MAX_FRAME_TIME, 50);
   assert.deepEqual(outcomes, [mission]);
   assert.equal(state.run.outcome, 'defeat');
+  owner.dispose();
+});
+
+test('Quay deployment uses supported campaign spawns and only reaches the lock with grounded V and K', () => {
+  const state = createInitialState();
+  const { storage } = selectSession(new URLSearchParams('?rework=2'), () => ({ getItem: () => null }));
+  const save = storage.read().save;
+  const owner = createMissionOwner(new Scene(), state, undefined, true);
+  assert.equal(owner.start({ ...createCampaignDeployment(save), chapter: 2 }), null);
+  const mission = owner.start(createCampaignDeployment(save));
+  const { surfaces, keeperRoute, gatePos } = mission.level;
+  function supported(position, id) {
+    const floor = surfaces.support(position.x, position.z, position.y);
+    assert.equal(floor.id, id);
+    assert.equal(floor.maxY, position.y);
+    assert.equal(surfaces.sweep(position, position, 0.42, 1.72), 1);
+  }
+  supported(mission.player.getPosition(), QUAY_ENTRY.spawnSurfaceId);
+  const position = mission.player.getPosition();
+  position.copy(gatePos);
+  owner.advance(mission, 1 / 60);
+  assert.equal(mission.checkpointReached, undefined);
+  position.y = 0.8;
+  for (let step = 0; step < 600; step++) owner.advance(mission, 1 / 60);
+  assert.equal(mission.keeperRoute.arrived, true);
+  assert.equal(mission.checkpointReached, undefined);
+  position.copy(gatePos);
+  owner.advance(mission, 1 / 60);
+  assert.equal(mission.checkpointReached, true);
+  mission.checkpointReached = false;
+  owner.advance(mission, 1 / 60);
+  assert.equal(mission.checkpointReached, false);
+  const restored = owner.start(createCampaignDeployment(recordPierMeeting(save)));
+  supported(restored.player.getPosition(), PIER_LOCK.spawnSurfaceId);
+  supported(restored.keeperPosition, PIER_LOCK.spawnSurfaceId);
+  assert.equal(surfaces.sweep(restored.player.getPosition(), restored.keeperPosition, 0.42, 1.72), 1);
+  for (const [idx, from] of keeperRoute.slice(0, -1).entries()) {
+    const to = keeperRoute[idx + 1];
+    assert.equal(surfaces.sweep(from, to, 0.42, 1.72), 1);
+  }
+  assert.equal(restored.objective, 'pierReached');
+  assert.equal(restored.keeperRoute.arrived, true);
+  owner.advance(restored, 1 / 60);
+  assert.equal(restored.checkpointReached, undefined);
   owner.dispose();
 });

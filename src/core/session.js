@@ -1,5 +1,7 @@
 import { createCampaignSaveService, createSaveService, normalizeSave } from './saveService.js';
-import { canDeploy, changePlayableSave, commitDecision, createCheckpoint, equip, playableSave, recordOutcome } from './campaign.js';
+import { canDeploy, commitDecision, createCampaignDeployment, createCheckpoint, equip, recordOutcome } from './campaign.js';
+import { recordPierMeeting } from './campaignProgress.js';
+import { QUAY_CHAPTER } from '../content/v2/chapters.js';
 import { CAMPAIGN_VERSION, normalizeCampaignSave } from './saveMigration.js';
 import { createI18n } from './i18n.js';
 import { createMissionOwner } from './mission.js';
@@ -23,37 +25,34 @@ export function createSession({
   state, view, audio, fx, input, invalidate, loadPlayerModel,
 }) {
   const loaded = storage.read();
-  let sessionSave = loaded.save;
-  let save = playableSave(sessionSave);
+  let save = loaded.save;
   let sessionNotice = loaded.error === 'saveBlocked' ? 'saveSession' : loaded.error;
   let saveError;
-  let selected = isRework ? 1 : save.checkpoint;
+  let selected = isRework ? QUAY_CHAPTER.number : save.checkpoint;
   let reward = 0;
   let pendingOutcome = null;
+  let checkpointSaveError;
   const i18n = createI18n(save.language);
   const { t } = i18n;
   const owner = createMissionOwner(view.scene, state, campaign, isRework);
   let loading = null;
 
   function notice() {
-    const key = saveError ?? sessionNotice;
+    const key = saveError ?? checkpointSaveError ?? sessionNotice;
     return key ? `<p class="ts-notice" role="status">${t(key)}</p>` : '';
   }
 
   function saveChange(change) {
-    const update = (current) => changePlayableSave(current, change);
     if (sessionNotice) {
-      const next = update(sessionSave);
-      if (next) sessionSave = next.version === CAMPAIGN_VERSION ? normalizeCampaignSave(next) : normalizeSave(next);
-      save = playableSave(sessionSave);
+      const next = change(save);
+      if (next) save = next.version === CAMPAIGN_VERSION ? normalizeCampaignSave(next) : normalizeSave(next);
       saveError = null;
       return true;
     }
-    const result = storage.write(update);
+    const result = storage.write(change);
     saveError = result.error;
     if (result.error) return false;
-    sessionSave = result.save;
-    save = playableSave(sessionSave);
+    save = result.save;
     return true;
   }
 
@@ -90,7 +89,7 @@ export function createSession({
 
   function renderPhase() {
     overlays.sync(state, save, state.phase === PHASES.DEBRIEF ? owner.current.level.meta.id : selected,
-      reward, pendingOutcome, loading?.failed);
+      reward, pendingOutcome || checkpointSaveError, loading?.failed);
     pauseMenu.sync(state.phase === PHASES.PAUSE);
     updateHud();
   }
@@ -128,7 +127,7 @@ export function createSession({
   }
 
   function deploy(chapter, withOpening) {
-    const checkpoint = createCheckpoint(save, chapter);
+    const checkpoint = isRework ? createCampaignDeployment(save) : createCheckpoint(save, chapter);
     if (!checkpoint) return;
     audio.playUiClick();
     if (!loadPlayerModel) {
@@ -188,11 +187,24 @@ export function createSession({
 
   function openPrep() {
     loading = null;
-    selected = isRework ? 1 : save.checkpoint;
+    selected = isRework ? QUAY_CHAPTER.number : save.checkpoint;
     owner.dispose();
     dialogue.reset();
     fx.reset();
     showPhase(PHASES.PREP);
+  }
+
+  function savePierCheckpoint() {
+    const saved = saveChange(recordPierMeeting);
+    checkpointSaveError = saved ? undefined : saveError;
+    saveError = undefined;
+    return saved;
+  }
+
+  function showCheckpointFeedback() {
+    const saved = savePierCheckpoint();
+    const message = saved ? (sessionNotice ? 'pierCheckpointSession' : 'pierCheckpointSaved') : 'pierCheckpointRetry';
+    hud.showToast(message, 4);
   }
 
   function saveOutcome() {
@@ -227,7 +239,9 @@ export function createSession({
   }
 
   function resume() {
-    if (!document.hidden && state.phase === PHASES.PAUSE) showPhase(PHASES.EXECUTE);
+    if (document.hidden || state.phase !== PHASES.PAUSE) return;
+    showPhase(PHASES.EXECUTE);
+    if (checkpointSaveError) showCheckpointFeedback();
   }
 
   function replayExchange(returnPhase) {
@@ -266,23 +280,27 @@ export function createSession({
     },
     deploy: () => deploy(selected, true),
     select: (chapter) => {
-      if (canDeploy(save, chapter)) selected = chapter;
+      if (!isRework && canDeploy(save, chapter)) selected = chapter;
       renderPhase();
     },
     prep: openPrep,
     retryLoad: () => { if (loading?.failed) deploy(loading.chapter, loading.withOpening); },
     retry: () => deploy(owner.current.level.meta.id, false),
-    retrySave: () => { if (pendingOutcome) saveOutcome(); renderPhase(); },
+    retrySave: () => {
+      if (pendingOutcome) saveOutcome();
+      else if (checkpointSaveError) savePierCheckpoint();
+      renderPhase();
+    },
     replay: () => replayExchange(PHASES.DEBRIEF),
     reset: () => {
       if (!window.confirm(t('confirmReset'))) return;
       const result = storage.reset();
       saveError = result.error;
       if (result.save) {
-        sessionSave = result.save;
-        save = playableSave(sessionSave);
+        save = result.save;
         sessionNotice = null;
-        selected = isRework ? 1 : save.checkpoint;
+        checkpointSaveError = undefined;
+        selected = isRework ? QUAY_CHAPTER.number : save.checkpoint;
         applySettings();
         showPhase(PHASES.LANGUAGE);
       } else renderPhase();
@@ -316,6 +334,10 @@ export function createSession({
   function advance(dt, previousFrame) {
     const mission = simulation.advance(dt, previousFrame);
     if (!mission) return;
+    if (mission.checkpointReached) {
+      mission.checkpointReached = false;
+      showCheckpointFeedback();
+    }
     if (mission.level.district) mission.level.update(mission.elapsed, mission.keeperPosition, mission.keeperRoute.arrived);
     else mission.level.update(mission.elapsed, mission.player.getPosition());
     fx.update(dt);

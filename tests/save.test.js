@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CAMPAIGN_STORAGE_KEY, createCampaignSaveService, createSaveService, STORAGE_KEY } from '../src/core/saveService.js';
 import { QUAY_ENTRY } from '../src/core/saveMigration.js';
+import { PIER_LOCK } from '../src/content/v2/chapters.js';
 import { effectiveUpgrades } from '../src/content/loadouts.js';
 
 function storageWith(raw) {
@@ -198,4 +199,43 @@ test('blocked v3 storage is recoverable and never falls through to a legacy writ
   blocked = false;
   assert.equal(service.read().save.supplyShards, 8);
   assert.equal(storage.getItem(CAMPAIGN_STORAGE_KEY), null);
+});
+
+test('old v3 arrival maps to supported terrain and retains preview history', () => {
+  const storage = storageWith();
+  const service = createCampaignSaveService(() => storage);
+  const { save } = service.read();
+  save.campaign.checkpoint.spawnSurfaceId = 'q1.pier';
+  save.preview.outcomeIds = ['old-win'];
+  const original = JSON.stringify(save);
+  storage.setItem(CAMPAIGN_STORAGE_KEY, original);
+  assert.deepEqual(service.read().save.campaign.checkpoint, QUAY_ENTRY);
+  assert.equal(storage.getItem(CAMPAIGN_STORAGE_KEY), original);
+  const written = service.write((current) => ({ ...current, language: 'bn' })).save;
+  assert.deepEqual(written.preview.outcomeIds, ['old-win']);
+  assert.deepEqual(service.read().save, written);
+});
+
+test('an invalid lock pair falls back to entry; coherent newer progress is read-only', () => {
+  const storage = storageWith();
+  const service = createCampaignSaveService(() => storage);
+  const { save } = service.read();
+  const invalid = { ...PIER_LOCK, spawnSurfaceId: 'q1.roof' };
+  storage.setItem(CAMPAIGN_STORAGE_KEY, JSON.stringify({ ...save, campaign: { ...save.campaign, checkpoint: invalid } }));
+  assert.deepEqual(service.read().save.campaign.checkpoint, QUAY_ENTRY);
+
+  const later = { chapterId: 'ward', districtId: 'b1', checkpointId: 'b1.entry',
+    spawnSurfaceId: 'b1.arrival', objectiveStageId: 'b1.arrival' };
+  for (const newer of [
+    { ...save, campaignId: 'another-campaign' },
+    { ...save, campaign: { ...save.campaign, checkpoint: later } },
+    { ...save, campaign: { ...save.campaign, checkpoint: PIER_LOCK, verifiedTokenIds: ['01'] } },
+  ]) {
+    const original = JSON.stringify(newer, null, 2);
+    storage.setItem(CAMPAIGN_STORAGE_KEY, original);
+    assert.equal(service.read().error, 'saveFuture');
+    assert.equal(service.write((current) => ({ ...current, language: 'bn' })).error, 'saveFuture');
+    assert.equal(service.reset().error, 'saveFuture');
+    assert.equal(storage.getItem(CAMPAIGN_STORAGE_KEY), original);
+  }
 });

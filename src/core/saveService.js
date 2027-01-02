@@ -1,4 +1,5 @@
 import { getDefaultSave, LEGACY_VERSION, normalizeSave } from '../legacy/saveRules.js';
+import { hasNewerCampaignProgress } from './campaignProgress.js';
 import { CAMPAIGN_ID, CAMPAIGN_VERSION, importLegacySave, normalizeCampaignSave } from './saveMigration.js';
 
 export { getDefaultSave, normalizeSave };
@@ -59,9 +60,19 @@ export function createSaveService(storage = () => window.localStorage) {
 
 export function createCampaignSaveService(storage = () => window.localStorage) {
   const isRecord = (value) => value && typeof value === 'object' && !Array.isArray(value);
-  const inspectCampaign = () => inspect(storage, CAMPAIGN_STORAGE_KEY, CAMPAIGN_VERSION,
-    (raw) => raw?.version === CAMPAIGN_VERSION && raw.campaignId === CAMPAIGN_ID &&
-      raw.importComplete === true && isRecord(raw.campaign) && isRecord(raw.preview));
+  function inspectCampaign() {
+    const result = inspect(storage, CAMPAIGN_STORAGE_KEY, CAMPAIGN_VERSION,
+      (raw) => raw?.version === CAMPAIGN_VERSION);
+    if (!result.raw) return result;
+    const { raw } = result;
+    if (typeof raw.campaignId === 'string' && raw.campaignId && raw.campaignId !== CAMPAIGN_ID) {
+      return { error: 'saveFuture' };
+    }
+    if (raw.campaignId !== CAMPAIGN_ID || raw.importComplete !== true ||
+        !isRecord(raw.campaign) || !isRecord(raw.preview)) return { error: 'saveMalformed' };
+    if (hasNewerCampaignProgress(raw.campaign)) return { error: 'saveFuture' };
+    return result;
+  }
 
   function read() {
     const { raw, error } = inspectCampaign();

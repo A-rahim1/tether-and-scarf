@@ -1,4 +1,5 @@
 import { effectiveUpgrades, LOADOUTS } from '../content/loadouts.js';
+import { QUAY_CHAPTER } from '../content/v2/chapters.js';
 import { getLevelMeta } from '../levels/index.js';
 import { CAMPAIGN_VERSION } from './saveMigration.js';
 
@@ -42,6 +43,10 @@ export function createCheckpoint(save, chapter) {
   if (!canDeploy(save, chapter)) return null;
   const { id } = getLevelMeta(chapter).story.decision;
   return { chapter, choice: save.decisions[id], upgrades: effectiveUpgrades(save) };
+}
+
+export function createCampaignDeployment(save) {
+  return { chapter: QUAY_CHAPTER.number, ...save.campaign.checkpoint, upgrades: effectiveUpgrades(save) };
 }
 
 export function recordOutcome(save, chapter, won, defeated, eventId) {

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { PIER_LOCK, QUAY_ENTRY } from '../../content/v2/chapters.js';
 import { createChunk } from '../chunk.js';
 import { createSurfaces } from '../surfaces.js';
 
@@ -45,16 +46,25 @@ const keeperRoute = [
   ['arrival', 0, 15], ['lower-entry', 1.5, 7], ['under-span', 1.5, -10],
   ['lock-approach', 2, -18], ['lock', 2, -22],
 ].map(([id, x, z]) => ({ id: `q1.keeper-${id}`, x, y: 0, z }));
+const checkpoints = Object.freeze({
+  [QUAY_ENTRY.checkpointId]: { playerSpawn, keeperSpawn, keeperRoute },
+  [PIER_LOCK.checkpointId]: {
+    playerSpawn: new THREE.Vector3(2, 0, -20),
+    keeperSpawn: gatePos,
+    keeperRoute: [keeperRoute.at(-1)],
+  },
+});
 const sockets = [
   { id: 'q1.beam', type: 'pylon', mode: 'swing', position: new THREE.Vector3(2, 5.65, -5.3) },
   { id: 'q1.roof', mode: 'pull-up', position: new THREE.Vector3(-7.5, 3.48, -9), landingSurface: 'q1.roof' },
 ];
 
 export const pierSteps = {
-  id: 'q1', surfaces, playerSpawn, keeperSpawn, keeperRoute, gatePos, sockets, fallY: -1.75,
+  id: 'q1', surfaces, playerSpawn, keeperSpawn, keeperRoute, checkpoints, gatePos, sockets, fallY: -1.75,
   // A framing rehearsal for the beam and payload area. The fixture never applies an impact.
   yankPreview: { focus: new THREE.Vector3(2.5, 2.3, -3), pullback: 3.7, startZ: -0.5, endZ: -5.4 },
-  build(scene) {
+  build(scene, checkpointId = QUAY_ENTRY.checkpointId) {
+    const spawn = checkpoints[checkpointId];
     const chunk = createChunk(scene, 'q1');
     const { piece } = chunk;
     const cast = { cast: true };
@@ -121,7 +131,7 @@ export const pierSteps = {
       return beacon;
     }
     const markers = sockets.map(({ position }) => signal(0xebba70, 0.19, position));
-    const keeperMarker = signal(0x83e4dc, 0.21, keeperSpawn);
+    const keeperMarker = signal(0x83e4dc, 0.21, spawn.keeperSpawn);
     const lock = signal(0xffd791, 0.24, new THREE.Vector3(gatePos.x, 1.4, -23.77));
     chunk.finish();
     // Bounds and sweep come from the same authored volumes as the scenery.
@@ -133,7 +143,7 @@ export const pierSteps = {
     };
 
     return {
-      ...chunk, district: pierSteps, surfaces, playerSpawn, keeperSpawn, gatePos,
+      ...chunk, district: pierSteps, surfaces, ...spawn, gatePos,
       anchors: [sockets[0]], coverNodes: [],
       meta: { id: 1, objective: 'pierSteps' },
       update,
