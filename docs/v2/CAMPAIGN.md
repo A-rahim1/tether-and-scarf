@@ -2,7 +2,7 @@
 
 [Roadmap](../../PLAN.md) · [Architecture](ARCHITECTURE.md)
 
-The owner's `tether_scarf_master_story.txt` v1.1 governs story facts, token IDs, reveals, cliffhangers and recaps. The v2 directive governs controls and production constraints. This handoff preserves the canon in repo-readable form. District subdivisions, pacing estimates, optional finds, Mark timing and sample recap wording below are proposed implementation choices.
+The owner's `tether_scarf_master_story.txt` v1.1 governs story facts, token IDs, reveals, cliffhangers and recaps. The v2.1 plan compresses geography to five districts. Each row below represents one playable district. The beats are nodes inside it. Sample recap wording may be localized naturally while preserving every fact.
 
 ## What players should understand
 
@@ -34,15 +34,15 @@ Required verified totals at chapter exits are **2 → 5 → 7 → 9 → 11**. Th
 
 ## Playable route
 
-Use four short districts per chapter, with a compact three-minute tutorial district as the opening. Each district offers at least a low and high approach and an identifiable landmark, with a neighboring gate or bridge visible. The following 20 district budgets add to **68 minutes**, including typical traversal, choices, cut-ins and closing beats. Time first-time play separately from retries and optional exploration. Adjust lane length and encounter density before adding more districts.
+The 2.2 km basin is a map of connections. Use the existing Pier Steps as the start of the first district. Build and play through 01–03 before adding 04–05. The gate or bridge visible at each exit is a lightweight connector. V can climb, K needs continuous ground access. Measure chapter pacing after people play.
 
-| Chapter | Districts in order, proposed minutes | Vantage, alternative solutions and optional hidden memory |
+| Chapter / district | Nodes within the same build | Vantage, alternate solution and optional memory |
 | --- | --- | --- |
-| 1 · Sinking Quay · 12 | `q1` Pier Steps 3 → `q2` Bell Scaffold 3 (01) → `q3` Drydock 3 (02) → `q4` Quay Gate 3 | Reach the signal mast. Strip the guard's shield or cross the awning to flank. Find a dockworker's unsent delivery note behind a skiff. |
-| 2 · Belltower Ward · 13 | `b1` Cut Cable 3 (03) → `b2` Western Signs 3 (04) → `b3` Flooded Vault 3 (05) → `b4` Ward Gate extraction 4 | Reach the belfry crown. Pull a pillar onto the courtyard guard or climb around it. Find an old watch rotation inside a bell alcove. Both stealth choices matter after the vault. |
-| 3 · Sunken Archives · 15 | `a1` Directorate Terminal 3 → `a2` Record Hall 4 (06) → `a3` Steam Galleries 4 (07) → `a4` Lowering Span 4 | Reach the record gallery beam. Cross a vent behind Shield or redirect steam from an upper valve. Find a clerk's marked flood line. Defend both flanks during Bridge-Hold. |
-| 4 · Ash Foundry / Viaduct · 14 | `f1` Casting Yard 3 (08) → `f2` Plate Mill 3 (09) → `f3` Crane Deck 4 → `f4` Viaduct 4 | Reach the crane vent. Yank a suspended pillar onto a golem or strip armor from the flank. Find an apprentice's rejected stamp. Warden phases use Mark, plate removal, high-ground slam evasion and a finishing opening. |
-| 5 · The Memory Gate · 14 | `g1` Thread Diagnostic 3 (10) → `g2` Sinking Causeway 3 → `g3` Broken Arches 4 → `g4` Dam Console 4 (11) | Reach the upper spillway. Swing past a sweep or yank a brace to cover K. Find a maintenance worker's last evacuation note. Mark a fault, Shield the crossing, hold the span and interrupt the insider's wipe before pairing the key. |
+| 01 · Sinking Quay · `q1` | Pier Steps → Bell Scaffold (01) → Drydock (02) → Quay Gate | Reach the signal mast. Strip a shield or flank via the awning. Find a dockworker's unsent delivery note behind a skiff. |
+| 02 · Belltower Ward · `b1` | Cut Cable (03) → Western Signs (04) → Flooded Vault (05) → extraction | Reach the belfry crown. Drop a pillar onto the courtyard guard or climb around. Find the watch rotation in a bell alcove. |
+| 03 · Sunken Archives · `a1` | Directorate Terminal → Record Hall (06) → Steam Galleries (07) → Lowering Span | Reach the gallery beam. Shield through a vent or redirect steam at an upper valve. Find the clerk's flood line. Cover K during Bridge-Hold. |
+| 04 · Ash Foundry / Viaduct · `f1` | Casting Yard (08) → Plate Mill (09) → Crane Deck → Viaduct | Reach the crane vent. Topple a pillar or strip armor from the flank. Find a rejected stamp. Mark, evade the slam and exploit the Warden's opening. |
+| 05 · Memory Gate · `g1` | Thread Diagnostic (10) → Sinking Causeway → Broken Arches → Dam Console (11) | Reach the upper spillway. Swing past a sweep or yank a brace to cover K. Find the last evacuation note. Stop the wipe before pairing the key. |
 
 Teach steps, Swing, Pull-Up, Yank and K's first channel sequentially at the Quay. Begin with water reaching the pier steps, a dark Gate and the pulsing necklace. Introduce Mark in Chapter 1 after a clear manual demonstration of a shield seam. Add Shield, then Bridge-Hold in Chapter 3. Later encounters combine these actions without adding buttons. Vantages have visible goals and optional rewards. Keep required locks reachable without collecting hidden memories.
 
@@ -97,4 +97,4 @@ After the gate opens and the exit cue lands, show a **single skippable card** be
 - K's key and the scarf beat the jammer. The city heard all eleven records and learned who covered up the flood.
 - The Dam-Gate opened. The drains are running and the water is falling.
 
-Finish on the dry upper wall. The echo quiets. V straightens her frayed scarf, K checks the dim key, and both look over the receding tide. No forced romance. The optional ten-second post-credits readout “RELAY 02 — SIGNAL DETECTED” belongs after closure and grants no extra token, chapter or required objective.
+Finish on the dry upper wall. The echo quiets. V straightens her frayed scarf, K checks the dim key, and both look over the receding tide. No forced romance. Hold the optional Relay 02 teaser for a future update.
