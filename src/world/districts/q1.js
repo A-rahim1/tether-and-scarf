@@ -33,7 +33,7 @@ const volumes = [
   box('crane-post', -3.65, -3, 0, 6.4, -5.6, -5, iron),
   box('beam', -3.65, 3.8, 5.8, 6.4, -5.6, -5, timber),
   box('wall', -3.2, -0.4, 0, 3.8, -19.3, -18.6, iron),
-  box('lock-wall', -4, 4, 0, 5, -24, -23.3, iron),
+  box('lock-wall', -4, 4, 0, 5, -24.7, -24, iron),
 ];
 
 // Narrow stair slabs overlap slightly so the support query never sees a seam gap.
@@ -112,7 +112,7 @@ export const pierSteps = {
     piece('box', 0x354850, 0, 2, -58, 12, 9, 3);
     for (let x = -5; x <= 5; x += 1.25) piece('box', 0x556163, x, 3, -56.4, 0.25, 9.6, 0.25);
     piece('box', brass, 0, 9.3, -55.45, 1.25, 0.14, 0.08);
-    piece('box', rust, gatePos.x, 1.2, -23.23, 0.76, 1.6, 0.17);
+    piece('box', rust, gatePos.x, 1.2, -23.93, 0.76, 1.6, 0.17);
 
     function signal(color, size, position) {
       const beacon = chunk.add(new THREE.Mesh(new THREE.OctahedronGeometry(size),
@@ -122,7 +122,7 @@ export const pierSteps = {
     }
     const markers = sockets.map(({ position }) => signal(0xebba70, 0.19, position));
     const keeperMarker = signal(0x83e4dc, 0.21, keeperSpawn);
-    const lock = signal(0xffd791, 0.24, new THREE.Vector3(gatePos.x, 1.4, -23.07));
+    const lock = signal(0xffd791, 0.24, new THREE.Vector3(gatePos.x, 1.4, -23.77));
     chunk.finish();
     // Bounds and sweep come from the same authored volumes as the scenery.
     const update = (time, keeperPosition, ready) => {

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Scene, Vector3 } from 'three';
+import { createMissionOwner } from '../src/core/mission.js';
+import { createInitialState } from '../src/core/state.js';
 import { createGroundRoute } from '../src/core/navigation.js';
 import { moveOnSurfaces } from '../src/entities/movement.js';
 import { pierSteps } from '../src/world/districts/q1.js';
@@ -87,4 +89,26 @@ test('rebuilding the district releases the outgoing scene', () => {
     assert.equal(scene.children.length, 0);
     assert.equal(level.group.children.length, 0);
   }
+});
+
+test('full-speed Vanguard can descend from the roof and meet Keeper at the lock', () => {
+  const state = createInitialState();
+  const owner = createMissionOwner(new Scene(), state, undefined, true);
+  const mission = owner.start({ chapter: 1, upgrades: state.upgrades });
+  function move(moveX, moveZ, seconds) {
+    for (let i = 0; i < Math.round(seconds / dt); i++) {
+      mission.elapsed += dt;
+      const status = mission.player.update({ moveX, moveZ }, state, mission.elapsed, dt);
+      assert.equal(status.recovered, false);
+      owner.advance(mission, dt);
+    }
+  }
+  for (const [x, z, seconds] of [[1, 0, 0.6], [0, -1, 2.85], [-1, 0, 1.66], [0, -1, 1.44], [1, 0, 1.1]]) {
+    move(x, z, seconds);
+    move(0, 0, 0.23);
+  }
+  move(0, 0, 2.5);
+  assert.equal(mission.objective, 'pierReached');
+  assert.equal(mission.keeperRoute.arrived, true);
+  owner.dispose();
 });
