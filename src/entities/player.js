@@ -6,6 +6,8 @@ import { createContactShadow } from './contactShadow.js';
 import {
   assistStrike, createCombat, MOMENTUM_WINDOW, STRIKE_HALF_ARC, STRIKE_HEIGHT, STRIKE_REACH,
 } from './combat.js';
+import { segmentEntry } from '../world/surfaces.js';
+import { createDodge, moveOnSurfaces } from './movement.js';
 import { createScarf } from './scarf.js';
 
 /**
@@ -86,6 +88,7 @@ export function createPlayer(scene, level, model = createCharacterModel('vanguar
   let grappleTimer = 0;
   let critTimer = 0;
   const combat = createCombat();
+  const dodge = createDodge();
   const strikeOrigin = new THREE.Vector3();
   let lastReleasedId = null;
   let lockedAnchor = null;
@@ -95,16 +98,24 @@ export function createPlayer(scene, level, model = createCharacterModel('vanguar
   const tmpTarget = new THREE.Vector3();
 
   const sightOrigin = new THREE.Vector3();
+  const sightOriginForRay = new THREE.Vector3();
   const sightRay = new THREE.Raycaster();
   const sightHits = [];
   const occluders = level.occluders ?? [];
   level.group?.updateMatrixWorld(true);
-  if (!level.occluders) {
+  if (!level.occluders && !level.surfaces) {
     level.group?.traverse((object) => {
       if (object.isMesh && !object.material.transparent) occluders.push(object);
     });
   }
   function visible(origin, position, endpoint = 0.12) {
+    if (level.surfaces) {
+      sightOriginForRay.subVectors(position, origin);
+      const length = sightOriginForRay.length();
+      if (length <= endpoint) return true;
+      sightOriginForRay.multiplyScalar(1 - endpoint / length).add(origin);
+      return !level.surfaces.volumes.some((box) => segmentEntry(origin, sightOriginForRay, box) < 1);
+    }
     sightRay.ray.direction.subVectors(position, origin);
     sightRay.far = Math.max(0, sightRay.ray.direction.length() - endpoint);
     sightRay.ray.direction.normalize();
@@ -161,10 +172,19 @@ export function createPlayer(scene, level, model = createCharacterModel('vanguar
     return true;
   }
 
-  const groundAt = (x, z) => level.groundHeight?.(x, z) ?? 0;
+  const groundAt = (x, z, y = root.position.y) => level.surfaces
+    ? level.surfaces.support(x, z, y)?.maxY ?? level.district.fallY
+    : level.groundHeight?.(x, z) ?? 0;
 
   function update(inp, state, time, dt, extraAnchors = [], targets = []) {
     let swing = combat.advance(dt);
+    dodge.advance(dt);
+    if (inp.dodgePressed && level.surfaces && !activeAnchor &&
+        root.position.y <= groundAt(root.position.x, root.position.z) + 0.02 &&
+        dodge.start(inp.dodgeAim ?? inp, facingYaw)) {
+      combat.reset();
+      swing = null;
+    }
     critTimer = Math.max(0, critTimer - dt);
     let grappleStarted = false;
     let swingStarted = false;
@@ -180,12 +200,12 @@ export function createPlayer(scene, level, model = createCharacterModel('vanguar
       root.position, aim.moveX, aim.moveZ, facingYaw, [...level.anchors, ...extraAnchors],
       time, inp.grapplePressed, critTimer > 0 ? lastReleasedId : null,
     );
-    if (inp.grapplePressed) {
+    if (inp.grapplePressed && !dodge.active) {
       if (activeAnchor) releaseGrapple(3.5);
       else grappleStarted = startGrapple(lockedAnchor, state);
     }
 
-    if (inp.strikePressed && combat.canStrike(0)) {
+    if (inp.strikePressed && !dodge.active && combat.canStrike(0)) {
       if (activeAnchor) releaseGrapple(2.5);
       const momentum = critTimer > 0;
       critTimer = 0;
@@ -221,14 +241,19 @@ export function createPlayer(scene, level, model = createCharacterModel('vanguar
       const inAir = root.position.y > oldGround + 0.02 || velocity.y > 0;
       const blend = 1 - Math.exp(-(inAir ? 3.6 : ACCEL) * dt);
 
-      velocity.x += (desiredVX - velocity.x) * blend;
-      velocity.z += (desiredVZ - velocity.z) * blend;
+      if (dodge.active) {
+        dodge.apply(velocity);
+        facingYaw = Math.atan2(velocity.x, velocity.z);
+      } else {
+        velocity.x += (desiredVX - velocity.x) * blend;
+        velocity.z += (desiredVZ - velocity.z) * blend;
+      }
 
       if (inAir) {
         velocity.y -= GRAVITY * dt;
       }
 
-      if (!swing && Math.hypot(inp.moveX, inp.moveZ) > 0.1) {
+      if (!dodge.active && !swing && Math.hypot(inp.moveX, inp.moveZ) > 0.1) {
         const targetYaw = Math.atan2(inp.moveX, inp.moveZ);
         let diff = targetYaw - facingYaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
@@ -250,22 +275,34 @@ export function createPlayer(scene, level, model = createCharacterModel('vanguar
 
     // Sweep the feet against obstacle footprints, sliding along blocked axes.
     const pos = root.position;
-    const x = pos.x + velocity.x * dt;
-    const z = pos.z + velocity.z * dt;
-    const y = pos.y + velocity.y * dt;
-    if (clearMotion(pos, x, y, z)) {
-      pos.x = x;
-      pos.z = z;
+    let recovered = false;
+    if (level.surfaces) {
+      recovered = moveOnSurfaces(level.surfaces, pos, velocity, dt, level.district.fallY, level.playerSpawn);
+      if (recovered) {
+        reset();
+        swing = null;
+      } else if (activeAnchor && Math.hypot(velocity.x, velocity.y, velocity.z) < 0.1) {
+        releaseGrapple();
+      }
     } else {
-      if (clearMotion(pos, x, y, pos.z)) pos.x = x;
-      else velocity.x = 0;
-      if (clearMotion(pos, pos.x, y, z)) pos.z = z;
-      else velocity.z = 0;
-      if (activeAnchor && (velocity.x === 0 || velocity.z === 0)) releaseGrapple(2.5);
+      const x = pos.x + velocity.x * dt;
+      const z = pos.z + velocity.z * dt;
+      const y = pos.y + velocity.y * dt;
+      if (clearMotion(pos, x, y, z)) {
+        pos.x = x;
+        pos.z = z;
+      } else {
+        if (clearMotion(pos, x, y, pos.z)) pos.x = x;
+        else velocity.x = 0;
+        if (clearMotion(pos, pos.x, y, z)) pos.z = z;
+        else velocity.z = 0;
+        if (activeAnchor && (velocity.x === 0 || velocity.z === 0)) releaseGrapple(2.5);
+      }
+      const floor = groundAt(pos.x, pos.z);
+      pos.y = Math.max(floor, y);
+      if (pos.y <= floor) velocity.y = 0;
     }
     const ground = groundAt(pos.x, pos.z);
-    pos.y = Math.max(ground, y);
-    if (pos.y <= ground) velocity.y = 0;
 
     const lock = activeAnchor ?? (lockedAnchor?.id !== lastReleasedId || critTimer <= 0 ? lockedAnchor : null);
     lockedAnchor = lock;
@@ -278,6 +315,9 @@ export function createPlayer(scene, level, model = createCharacterModel('vanguar
 
     const hSpeed = Math.hypot(velocity.x, velocity.z);
     bodyGroup.rotation.y = facingYaw;
+    bodyGroup.rotation.x = dodge.active ? 0.19 : 0;
+    state.run.dodgeCooldown = dodge.cooldown;
+    state.run.dodgeInvulnerable = dodge.invulnerable;
     contact.position.set(pos.x, ground + 0.018, pos.z);
     contact.material.uniforms.strength.value = 0.52 / (1 + (pos.y - ground) * 0.8);
     const hit = state.run.playerHp < (previousHp ?? state.run.maxPlayerHp);
@@ -312,7 +352,7 @@ export function createPlayer(scene, level, model = createCharacterModel('vanguar
     state.camera.targetZ = root.position.z;
 
     return {
-      swing, strikeOrigin, swingStarted, grappleStarted,
+      swing, strikeOrigin, swingStarted, grappleStarted, recovered,
       isCritReady: critTimer > 0 || Boolean(activeAnchor),
       isGrappling: Boolean(activeAnchor),
       anchorId: (activeAnchor ?? lockedAnchor)?.id ?? null,
@@ -331,6 +371,7 @@ export function createPlayer(scene, level, model = createCharacterModel('vanguar
     grappleTimer = 0;
     critTimer = 0;
     combat.reset();
+    dodge.reset();
     previousHp = null;
     lastReleasedId = null;
     tetherLine.visible = false;
@@ -361,6 +402,8 @@ export function createPlayer(scene, level, model = createCharacterModel('vanguar
     update,
     reset,
     canStrike: (dt = 0) => combat.canStrike(dt),
+    canDodge: (dt = 0) => dodge.canStart(dt) && !activeAnchor &&
+      root.position.y <= groundAt(root.position.x, root.position.z) + 0.02,
     visible,
     dispose,
     getPosition: () => root.position,

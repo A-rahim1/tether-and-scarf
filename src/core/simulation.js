@@ -1,3 +1,4 @@
+import { cameraRelative } from './chaseCamera.js';
 import { PALETTE } from './renderer.js';
 import { PHASES, POSTURES, advanceRunClock, settleRun } from './state.js';
 import { STRIKE_HEIGHT } from '../entities/combat.js';
@@ -5,14 +6,24 @@ import { STRIKE_HEIGHT } from '../entities/combat.js';
 const MAX_STEP = 1 / 60;
 export const MAX_FRAME_TIME = MAX_STEP * 3;
 
-export function createSimulation({ state, owner, input, audio, fx, hud, onOutcome, onMissionEvent }) {
+export function createSimulation({ state, owner, input, audio, fx, hud, chase, onOutcome, onMissionEvent }) {
   let placementRequested = false;
+  let accumulated = 0;
 
   function updateMission(mission, dt, inp) {
     const { level, player, keeper, enemies, squad, elapsed: elapsedTime } = mission;
     advanceRunClock(state, dt);
     if (state.hitStop > 0) {
       state.hitStop = Math.max(0, state.hitStop - dt);
+      return;
+    }
+
+    if (level.district) {
+      const status = player.update(inp, state, elapsedTime, dt);
+      if (status.grappleStarted) audio.playGrapple();
+      if (status.swingStarted) audio.playSlash();
+      if (status.recovered) hud.showToast('pierRecovered', 1.8);
+      owner.advance(mission, dt);
       return;
     }
 
@@ -84,6 +95,29 @@ export function createSimulation({ state, owner, input, audio, fx, hud, onOutcom
     const mission = owner.current;
     if (!mission || state.phase !== PHASES.EXECUTE || dt <= 0) return null;
 
+    if (mission.level.district) {
+      accumulated = Math.min(MAX_FRAME_TIME, accumulated + dt);
+      if (accumulated + 1e-9 < MAX_STEP) return mission;
+      const frame = input.sample({
+        dodge: mission.player.canDodge(MAX_STEP),
+        strike: mission.player.canStrike(MAX_STEP),
+      }, previousFrame);
+      chase.look(frame.lookX ?? 0, frame.lookY ?? 0);
+      const yaw = chase.yaw;
+      const movement = cameraRelative(frame, yaw);
+      const actions = { ...frame, ...movement };
+      for (const key of ['grappleAim', 'strikeAim', 'dodgeAim']) {
+        if (frame[key]) actions[key] = cameraRelative(frame[key], yaw);
+      }
+      let stepInput = actions;
+      while (accumulated + 1e-9 >= MAX_STEP) {
+        mission.elapsed += MAX_STEP;
+        updateMission(mission, MAX_STEP, stepInput);
+        accumulated = Math.max(0, accumulated - MAX_STEP);
+        stepInput = movement;
+      }
+      return mission;
+    }
     mission.elapsed += dt;
     const ready = state.hitStop <= 0;
     const inputFrame = input.sample({
@@ -102,6 +136,9 @@ export function createSimulation({ state, owner, input, audio, fx, hud, onOutcom
   return {
     advance,
     requestPlacement() { placementRequested = true; },
-    clearPlacement() { placementRequested = false; },
+    clearTransient() {
+      placementRequested = false;
+      accumulated = 0;
+    },
   };
 }

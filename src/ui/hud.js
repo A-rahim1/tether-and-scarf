@@ -1,3 +1,4 @@
+import { DODGE_COOLDOWN } from '../entities/movement.js';
 import { POSTURES, PHASES } from '../core/state.js';
 
 /**
@@ -166,7 +167,7 @@ function injectHudStyles() {
       line-height: 1.25;
       max-width: 100%;
     }
-    .hud-orders[hidden], .hud-hint[hidden] { display: none; }
+    .hud-meter[hidden], .hud-pill[hidden], .hud-orders[hidden], .hud-hint[hidden] { display: none; }
     .hud-order-name { display: block; font-weight: 800; color: #ffd596; }
     .hud-momentum { color: #ffd596; font-weight: 800; }
     .hud-toast {
@@ -247,6 +248,7 @@ export function createHud({ i18n, onPause, onToggleMute, onSelectPlacement, onCl
         <div class="hud-bar"><div class="hud-bar-fill fill-gate" id="hud-gate-bar"></div></div>
         <div class="hud-sub" id="hud-sentinels-txt">Threats: 1</div>
         <div class="hud-sub hud-momentum" id="hud-combat" hidden></div>
+        <div class="hud-sub" id="hud-dodge" hidden></div>
         <div class="hud-sub hud-lock" id="hud-lock" hidden></div>
       </div>
 
@@ -280,6 +282,7 @@ export function createHud({ i18n, onPause, onToggleMute, onSelectPlacement, onCl
   const gateTxt = wrap.querySelector('#hud-gate-txt');
   const gateBar = wrap.querySelector('#hud-gate-bar');
   const sentinelsTxt = wrap.querySelector('#hud-sentinels-txt');
+  const dodgeStatus = wrap.querySelector('#hud-dodge');
   const lock = wrap.querySelector('#hud-lock');
   const posturePill = wrap.querySelector('#hud-posture-pill');
   const objectiveTxt = wrap.querySelector('#hud-objective');
@@ -296,6 +299,8 @@ export function createHud({ i18n, onPause, onToggleMute, onSelectPlacement, onCl
   const hintText = wrap.querySelector('#hud-hint-text');
   const dismiss = wrap.querySelector('#hud-dismiss');
   const toastEl = wrap.querySelector('#hud-toast');
+  const touchRoot = document.getElementById('touch-controls');
+  const touchDodgeBtn = document.getElementById('btn-dodge');
   const touchPostureBtn = document.getElementById('btn-posture');
 
   placementBtn.addEventListener('click', (event) => {
@@ -315,6 +320,16 @@ export function createHud({ i18n, onPause, onToggleMute, onSelectPlacement, onCl
   let toastKey;
   let toastVars;
 
+  let chase = false;
+  function setChase(next) {
+    chase = next;
+    wrap.classList.toggle('chase', next);
+    touchRoot.classList.toggle('chase', next);
+    touchDodgeBtn.hidden = !next;
+    touchPostureBtn.hidden = next;
+    setText(document.getElementById('btn-grapple'), t(next ? 'rope' : 'grapple'));
+  }
+
   function localize(muted) {
     for (const el of wrap.querySelectorAll('[data-label]')) setText(el, t(el.dataset.label));
     setText(prepBtn, t('pause'));
@@ -323,7 +338,8 @@ export function createHud({ i18n, onPause, onToggleMute, onSelectPlacement, onCl
     setText(clue, t('memory'));
     setText(placementBtn, t('changeCover'));
     dismiss.setAttribute('aria-label', t('dismiss'));
-    setText(document.getElementById('btn-grapple'), t('grapple'));
+    setText(document.getElementById('btn-grapple'), t(chase ? 'rope' : 'grapple'));
+    setText(touchDodgeBtn, t('dodge'));
     setText(document.getElementById('btn-strike'), t('strike'));
     document.getElementById('joystick-zone').setAttribute('aria-label', t('movement'));
     if (hintKey) setText(hintText, t(hintKey));
@@ -366,11 +382,22 @@ export function createHud({ i18n, onPause, onToggleMute, onSelectPlacement, onCl
     toastEl.classList.remove('visible');
   }
 
-  function update(state, aliveSentinels, dt, offscreenLock = '', objective = '', clueAvailable = false, canChangeCover = true) {
+  function update(state, aliveSentinels, dt, offscreenLock = '', objective = '', clueAvailable = false, canChangeCover = true, isPier = false) {
     const visible = state.phase === PHASES.EXECUTE;
     wrap.classList.toggle('hidden', !visible);
     if (!visible) return;
 
+    keeperTxt.closest('.hud-meter').hidden = isPier;
+    sentinelsTxt.hidden = isPier;
+    posturePill.hidden = isPier;
+    dodgeStatus.hidden = !isPier || state.run.dodgeCooldown <= 0;
+    if (isPier) {
+      if (!dodgeStatus.hidden) setText(dodgeStatus, t('dodgeRecovering'));
+      const recovery = `${Math.round(state.run.dodgeCooldown * 100 / DODGE_COOLDOWN)}%`;
+      if (touchDodgeBtn.style.getPropertyValue('--dodge-recovery') !== recovery) {
+        touchDodgeBtn.style.setProperty('--dodge-recovery', recovery);
+      }
+    }
     const hpPct = Math.max(0, (state.run.playerHp / state.run.maxPlayerHp) * 100);
     const kpPct = Math.max(0, (state.run.keeperHp / state.run.maxKeeperHp) * 100);
     const gasPct = Math.max(0, (state.run.gas / state.run.maxGas) * 100);
@@ -416,5 +443,5 @@ export function createHud({ i18n, onPause, onToggleMute, onSelectPlacement, onCl
     }
   }
 
-  return { update, showToast, showOrder, showHint, reset, localize };
+  return { update, showToast, showOrder, showHint, reset, localize, setChase };
 }

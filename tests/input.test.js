@@ -11,7 +11,7 @@ function key(target, type, code, repeat = false) {
 function fixture() {
   const keyboard = new EventTarget();
   const elements = new Map();
-  for (const id of ['joystick-zone', 'joystick-knob', 'btn-grapple', 'btn-strike', 'btn-posture']) {
+  for (const id of ['joystick-zone', 'joystick-knob', 'btn-grapple', 'btn-strike', 'btn-posture', 'btn-dodge', 'game-canvas']) {
     const element = new EventTarget();
     element.style = {};
     element.classList = { add() {}, remove() {} };
@@ -116,4 +116,58 @@ test('a slow frame gives a new tap one chance but still expires stale buffered s
   assert.equal(input.sample({ strike: false }, 0).strikePressed, false);
   advance(151);
   assert.equal(input.sample({}, 260).strikePressed, false);
+});
+
+test('landscape steering, canvas look and Dodge each own their pointer', () => {
+  const { input, keyboard, elements } = fixture();
+  const stick = elements.get('joystick-zone');
+  const look = elements.get('game-canvas');
+  const dodge = elements.get('btn-dodge');
+  input.setChase(true);
+  pointer(stick, 'pointerdown', 1, 50, 6);
+  pointer(look, 'pointerdown', 2);
+  pointer(look, 'pointermove', 2, 85, 55);
+  pointer(dodge, 'pointerdown', 3);
+  let frame = input.sample();
+  assert.equal(frame.moveZ, -1);
+  assert.equal(frame.lookX, 35);
+  assert.equal(frame.lookY, 5);
+  assert.equal(frame.dodgePressed, true);
+  assert.equal(frame.dodgeAim.moveZ, -1);
+
+  pointer(dodge, 'pointercancel', 3);
+  pointer(look, 'pointermove', 2, 82, 55);
+  frame = input.sample();
+  assert.equal(frame.dodgePressed, false);
+  assert.equal(frame.lookX, -3);
+  assert.equal(frame.moveZ, -1);
+
+  pointer(dodge, 'pointerdown', 3);
+  pointer(dodge, 'pointercancel', 3);
+  assert.equal(input.sample().dodgePressed, false);
+  assert.equal(input.sample().moveZ, -1);
+
+  pointer(look, 'pointercancel', 2);
+  pointer(look, 'pointermove', 2, 120, 55);
+  assert.equal(input.sample().lookX, 0);
+  assert.equal(input.sample().moveZ, -1);
+
+  pointer(look, 'pointerdown', 4);
+  pointer(stick, 'pointercancel', 1);
+  pointer(look, 'pointermove', 4, 80);
+  frame = input.sample();
+  assert.equal(frame.moveZ, 0);
+  assert.equal(frame.lookX, 30);
+
+  pointer(stick, 'pointerdown', 5, 50, 6);
+  key(keyboard, 'keydown', 'KeyQ');
+  keyboard.dispatchEvent(new Event('resize'));
+  frame = input.sample();
+  assert.equal(frame.moveZ, 0);
+  assert.equal(frame.dodgePressed, false);
+  assert.equal(frame.posturePressed, false);
+  key(keyboard, 'keydown', 'KeyQ');
+  assert.equal(input.sample().dodgePressed, true);
+  keyboard.dispatchEvent(new Event('blur'));
+  assert.equal(input.sample().dodgePressed, false);
 });

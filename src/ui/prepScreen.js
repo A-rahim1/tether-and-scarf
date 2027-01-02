@@ -220,7 +220,7 @@ function injectOverlayStyles() {
   document.head.appendChild(style);
 }
 
-export function createOverlayManager(root, i18n, handlers, notice) {
+export function createOverlayManager(root, i18n, handlers, notice, isRework = false) {
   const { t, number, time } = i18n;
   injectOverlayStyles();
 
@@ -250,6 +250,8 @@ export function createOverlayManager(root, i18n, handlers, notice) {
   }
 
   function renderPrep(save, chapter) {
+    const isPier = isRework && chapter === 1;
+    const chapterTitle = (id) => t(isRework && id === 1 ? 'pierName' : 'chapter' + id);
     const loadoutGroup = (slot) => `
       <h2 class="ts-slot">${t(slot)}</h2>
       <div class="ts-grid">
@@ -265,21 +267,21 @@ export function createOverlayManager(root, i18n, handlers, notice) {
       </div>`;
     panel(`
       <div class="ts-kicker">${t('prep')} · ${t('chapter', { number: chapter })}</div>
-      <h1 class="ts-title">${t('chapter' + chapter)}</h1>
-      <p class="ts-intel">${t('intel' + chapter)}</p>
+      <h1 class="ts-title">${chapterTitle(chapter)}</h1>
+      <p class="ts-intel">${t(isPier ? 'pierIntel' : 'intel' + chapter)}</p>
       ${notice()}
       <select id="chapter-select" aria-label="${t('chapterSelect')}">
-        ${save.unlocked.map((id) => `<option value="${id}" ${id === chapter ? 'selected' : ''}>${t('chapter' + id)}</option>`).join('')}
+        ${save.unlocked.map((id) => `<option value="${id}" ${id === chapter ? 'selected' : ''}>${chapterTitle(id)}</option>`).join('')}
       </select>
       <div class="ts-shard-row"><span>${t('shards')}</span><span id="prep-shards">${number(save.supplyShards)}</span></div>
-      ${loadoutGroup('support')}
+      ${isPier ? '' : loadoutGroup('support')}
       ${loadoutGroup('equipment')}
       ${save.upgrades.gasLevel > 1 || save.upgrades.bladeLevel > 1
         ? `<p class="ts-intel">${t('legacyGear', { gas: save.upgrades.gasLevel, blade: save.upgrades.bladeLevel })}</p>` : ''}
       <div class="ts-actions">
         <button class="ts-btn-reset" id="btn-reset-save">${t('reset')}</button>
         ${languageButton()}
-        <button class="ts-btn-primary" id="btn-deploy">${t(save.completed.includes(chapter) ? 'replay' : 'deploy')}</button>
+        <button class="ts-btn-primary" id="btn-deploy">${t(!isPier && save.completed.includes(chapter) ? 'replay' : 'deploy')}</button>
       </div>`, true);
 
     root.querySelector('#chapter-select').onchange = (event) => {
