@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Scene } from 'three';
-import { canDeploy, commitDecision, createCheckpoint, equip, recordOutcome } from '../src/core/campaign.js';
-import { getDefaultSave, normalizeSave } from '../src/core/saveService.js';
+import { canDeploy, changePlayableSave, commitDecision, createCheckpoint, equip, recordOutcome } from '../src/core/campaign.js';
+import { CAMPAIGN_STORAGE_KEY, STORAGE_KEY, createCampaignSaveService, getDefaultSave, normalizeSave } from '../src/core/saveService.js';
 import { createMissionOwner } from '../src/core/mission.js';
+import { PIER_LOCK } from '../src/content/v2/chapters.js';
+import { recordPierMeeting } from '../src/core/campaignProgress.js';
 import { createInitialState } from '../src/core/state.js';
 import { loadLevel } from '../src/levels/index.js';
 
@@ -116,4 +118,74 @@ test('return-line decisions relight the west exit and together requires the Keep
   assert.equal(bridge.stage, 2);
   assert.equal(bridge.objective, 'bridgeExit');
   owner.dispose();
+});
+
+test('quota failure retains the durable checkpoint and retry commits a preview outcome exactly once', () => {
+  const entries = new Map();
+  let full = false;
+  const service = createCampaignSaveService(() => ({
+    getItem: (key) => entries.get(key) ?? null,
+    setItem(key, value) {
+      if (full) throw new DOMException('Full', 'QuotaExceededError');
+      entries.set(key, value);
+    },
+  }));
+  const original = service.write((save) => ({ ...save, language: 'en' })).save;
+  let reward;
+  const finish = (eventId, won, defeated) => (save) => changePlayableSave(save, (preview) => {
+    const result = recordOutcome(preview, 1, won, defeated, eventId);
+    reward = result?.reward;
+    return result?.save;
+  });
+  full = true;
+  assert.equal(service.write(finish('attempt-1', true, 2)).error, 'saveQuota');
+  assert.deepEqual(service.read().save, original);
+  full = false;
+  const afterWin = service.write(finish('attempt-1', true, 2)).save;
+  assert.equal(reward, 2);
+  assert.deepEqual(afterWin.preview.completed, [1]);
+  assert.deepEqual(afterWin.preview.unlocked, [1, 2]);
+  assert.equal(afterWin.preview.checkpoint, 2);
+  assert.equal(afterWin.supplyShards, original.supplyShards + 2);
+  assert.equal(afterWin.stats.sentinelsDefeated, 2);
+  assert.deepEqual(afterWin.campaign, original.campaign);
+  const afterDefeat = service.write(finish('attempt-2', false, 1)).save;
+  assert.equal(reward, 0);
+  assert.equal(afterDefeat.stats.sentinelsDefeated, 3);
+  assert.deepEqual(service.write(finish('attempt-1', true, 2)).save, afterDefeat);
+  assert.equal(reward, undefined);
+});
+
+test('Pier meeting retries atomically from the last durable snapshot, with zero payout and no preview edits', () => {
+  const legacy = ' {"version":2,"language":"en","supplyShards":18} ';
+  const entries = new Map([[STORAGE_KEY, legacy]]);
+  let full = false;
+  let writes = 0;
+  const storage = () => ({
+    getItem: (key) => entries.get(key) ?? null,
+    setItem(key, value) {
+      if (full) throw new DOMException('Full', 'QuotaExceededError');
+      writes++;
+      entries.set(key, value);
+    },
+  });
+  const service = createCampaignSaveService(storage);
+  service.write((save) => ({ ...save, preview: { ...save.preview, outcomeIds: ['old-preview-win'] } }));
+  const previous = entries.get(CAMPAIGN_STORAGE_KEY);
+  full = true;
+  assert.equal(service.write(recordPierMeeting).error, 'saveQuota');
+  assert.equal(entries.get(CAMPAIGN_STORAGE_KEY), previous);
+  full = false;
+  const changedLanguage = service.write((save) => ({ ...save, language: 'bn' })).save;
+  const written = service.write(recordPierMeeting).save;
+  assert.deepEqual(written.campaign.checkpoint, PIER_LOCK);
+  assert.deepEqual(written.campaign, { ...changedLanguage.campaign, checkpoint: PIER_LOCK });
+  assert.deepEqual(written.preview, changedLanguage.preview);
+  assert.deepEqual(written.stats, changedLanguage.stats);
+  assert.equal(written.supplyShards, 18);
+  assert.equal(written.language, 'bn');
+  assert.deepEqual(createCampaignSaveService(storage).read().save, written);
+  assert.deepEqual(service.write(recordPierMeeting).save, written);
+  assert.equal(writes, 3);
+  assert.equal(entries.get(STORAGE_KEY), legacy);
 });

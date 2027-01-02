@@ -3,7 +3,7 @@ import { createNavigation } from '../core/navigation.js';
 import { addCameraShake } from '../core/state.js';
 import { PALETTE } from '../core/renderer.js';
 import { canBeHit, isRear, resolveSwing } from './combat.js';
-import { createContactShadow } from './characterModels.js';
+import { createContactShadow } from './contactShadow.js';
 
 /**
  * Towering armored Stone Sentinels (subtle AoT energy).
@@ -366,7 +366,8 @@ export function createEnemies(scene, level, navigation = createNavigation(level)
             playerPos.x - s.root.position.x,
             playerPos.z - s.root.position.z
           );
-          if (pDist < slamRadius && playerPos.y - (level.groundHeight?.(playerPos.x, playerPos.z) ?? 0) < 1.2 && !state.run.outcome) {
+          if (pDist < slamRadius && playerPos.y - (level.groundHeight?.(playerPos.x, playerPos.z) ?? 0) < 1.2 &&
+              !state.run.outcome && !state.run.dodgeInvulnerable) {
             state.run.playerHp = Math.max(0, state.run.playerHp - s.cfg.damage);
             addCameraShake(state, 0.48);
           }

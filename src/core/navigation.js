@@ -123,3 +123,24 @@ export function createNavigation({ bounds, obstacles, approaches = [] }) {
 
   return { createWalker, clear };
 }
+
+// Authored ground-only waypoints also work when the Keeper's visual asset is absent.
+export function createGroundRoute(waypoints) {
+  let index = 1;
+  return {
+    advance(position, player, dt) {
+      const next = waypoints[index];
+      if (!next) return;
+      const dx = next.x - position.x;
+      const dz = next.z - position.z;
+      const distance = Math.hypot(dx, dz);
+      const ahead = (player.x - position.x) * dx + (player.z - position.z) * dz;
+      if (ahead < -3 * distance) return;
+      const blend = distance > 0 ? Math.min(1, 5 * dt / distance) : 1;
+      position.x += (next.x - position.x) * blend;
+      position.z += (next.z - position.z) * blend;
+      if (blend === 1) index++;
+    },
+    get arrived() { return index === waypoints.length; },
+  };
+}

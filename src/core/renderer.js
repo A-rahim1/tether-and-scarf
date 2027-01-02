@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { chooseQuality, LIGHTING } from './quality.js';
+import { createChaseCamera } from './chaseCamera.js';
 import { buildSky } from '../levels/scenery.js';
 
 export const PALETTE = Object.freeze({
@@ -33,6 +34,9 @@ export function createRendererBundle(canvas) {
   const scene = new THREE.Scene();
   scene.fog = new THREE.FogExp2(LIGHTING.dusk.horizon, 0.0085);
   const camera = new THREE.PerspectiveCamera(43, 1, 0.5, 225);
+  const chase = createChaseCamera(camera);
+  const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const previewYank = options.get('camera') === 'yank';
   const cameraOffset = new THREE.Vector3(0, 16.5, 20.5);
   const sky = buildSky(scene, quality.cloudLayers);
   const fill = new THREE.HemisphereLight();
@@ -49,6 +53,7 @@ export function createRendererBundle(canvas) {
 
   function setTreatment(name) {
     const palette = Object.hasOwn(LIGHTING, name) ? LIGHTING[name] : LIGHTING.dusk;
+    scene.fog.density = name === 'quay' ? 0.0175 : 0.0085;
     scene.fog.color.setHex(palette.horizon);
     fill.color.setHex(palette.skyFill);
     fill.groundColor.setHex(palette.groundFill);
@@ -76,6 +81,8 @@ export function createRendererBundle(canvas) {
   const aim = new THREE.Vector3();
 
   function resetCamera(camState) {
+    camera.near = 0.5;
+    camera.updateProjectionMatrix();
     followTarget.set(camState.targetX, camState.targetY, camState.targetZ);
     cameraLead.set(0, 0, 0);
     updateCamera(camState, 0);
@@ -134,6 +141,16 @@ export function createRendererBundle(canvas) {
     scene,
     camera,
     cameraOffset,
+    chase,
+    resetChase(player, level) {
+      camera.near = 0.13;
+      camera.updateProjectionMatrix();
+      chase.reset(player.getPosition(), player.velocity, level.surfaces.volumes);
+    },
+    updateChase(player, level, dt) {
+      chase.update(player.getPosition(), player.velocity, level.surfaces.volumes,
+        dt, previewYank ? level.district.yankPreview : null, motionPreference.matches);
+    },
     updateCamera,
     resetCamera,
     offscreenLockDirection,
