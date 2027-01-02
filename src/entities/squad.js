@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { createNavigation } from '../core/navigation.js';
 import { POSTURES } from '../core/state.js';
 import { PALETTE } from '../core/renderer.js';
-import { createCharacterModel, createContactShadow, disposeMeshes } from './characterModels.js';
+import { createCharacterModel, disposeMeshes } from './characterModels.js';
+import { createContactShadow } from './contactShadow.js';
 
 /**
  * Optional tactical squad companions unlocked via Prep upgrades:

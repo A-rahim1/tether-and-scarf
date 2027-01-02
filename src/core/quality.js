@@ -13,6 +13,10 @@ export const LIGHTING = Object.freeze({
     horizon: 0xffba8f, zenith: 0x59799f, sun: 0xffd1a0, sunPower: 2.6,
     skyFill: 0xbdceff, groundFill: 0x49536c, fillPower: 1.65,
   }),
+  quay: Object.freeze({
+    horizon: 0xc4c3a9, zenith: 0x567d8d, sun: 0xffdfb1, sunPower: 2.15,
+    skyFill: 0xc7e2e4, groundFill: 0x596c73, fillPower: 1.5,
+  }),
   memory: Object.freeze({
     horizon: 0xbcbbe6, zenith: 0x40497e, sun: 0xc9dcff, sunPower: 1.9,
     skyFill: 0xd5c5ff, groundFill: 0x474565, fillPower: 1.75,

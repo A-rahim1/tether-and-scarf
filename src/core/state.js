@@ -7,6 +7,7 @@
 export const PHASES = Object.freeze({
   LANGUAGE: 'language',
   PREP: 'prep',
+  LOADING: 'loading',
   NARRATIVE: 'narrative',
   EXECUTE: 'execute',
   PAUSE: 'pause',
@@ -88,6 +89,8 @@ function newRun({ gasLevel, bladeLevel }) {
     hunterActive: false,
     momentumReady: false,
     combo: 0,
+    dodgeCooldown: 0,
+    dodgeInvulnerable: false,
     gateProgress: 0,
     gateOpening: 0,
     sentinelsDefeated: 0,

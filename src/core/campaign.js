@@ -1,5 +1,18 @@
 import { effectiveUpgrades, LOADOUTS } from '../content/loadouts.js';
 import { getLevelMeta } from '../levels/index.js';
+import { CAMPAIGN_VERSION } from './saveMigration.js';
+
+// Keep the legacy development missions playable while the Quay is being built.
+export function playableSave(save) {
+  return save.version === CAMPAIGN_VERSION ? { ...save, ...save.preview } : save;
+}
+
+export function changePlayableSave(save, change) {
+  const next = change(playableSave(save));
+  if (!next || save.version !== CAMPAIGN_VERSION) return next;
+  const { completed, unlocked, decisions, checkpoint, outcomeIds, ...profile } = next;
+  return { ...profile, preview: { completed, unlocked, decisions, checkpoint, outcomeIds } };
+}
 
 export function canDeploy(save, chapter) {
   return Boolean(getLevelMeta(chapter) && save.unlocked.includes(chapter));
@@ -31,8 +44,9 @@ export function createCheckpoint(save, chapter) {
   return { chapter, choice: save.decisions[id], upgrades: effectiveUpgrades(save) };
 }
 
-export function recordOutcome(save, chapter, won, defeated) {
+export function recordOutcome(save, chapter, won, defeated, eventId) {
   if (!canDeploy(save, chapter)) return null;
+  if (eventId && save.outcomeIds?.includes(eventId)) return null;
   const firstClear = won && !save.completed.includes(chapter);
   const nextChapter = firstClear && getLevelMeta(chapter + 1) ? chapter + 1 : chapter;
   const reward = firstClear ? getLevelMeta(chapter).rewardShards : 0;
@@ -48,6 +62,7 @@ export function recordOutcome(save, chapter, won, defeated) {
         runsCompleted: add(save.stats.runsCompleted, Number(won)),
         sentinelsDefeated: add(save.stats.sentinelsDefeated, defeated),
       },
+      ...(eventId && save.outcomeIds ? { outcomeIds: [...save.outcomeIds, eventId] } : {}),
     },
   };
 }
