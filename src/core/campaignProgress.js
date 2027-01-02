@@ -23,7 +23,7 @@ export function recordPierMeeting(save) {
   return { ...save, campaign: { ...save.campaign, checkpoint: { ...PIER_LOCK } } };
 }
 
-const isId = (value) => typeof value === 'string' && /^[a-z0-9][a-z0-9.:-]*$/.test(value);
+const isId = (value) => typeof value === 'string' && /^[a-z0-9][a-z0-9._:-]*$/.test(value);
 const isRecord = (value) => value && typeof value === 'object' && !Array.isArray(value);
 
 export function hasNewerCampaignProgress(raw) {
@@ -37,7 +37,8 @@ export function hasNewerCampaignProgress(raw) {
     // Mixed known chapter/district pairs are invalid, not a future district.
     return chapterId !== QUAY_ENTRY.chapterId && districtId !== QUAY_ENTRY.districtId;
   }
-  if (![QUAY_ENTRY.checkpointId, PIER_LOCK.checkpointId].includes(checkpointId)) return true;
+  if (![QUAY_ENTRY.checkpointId, PIER_LOCK.checkpointId].includes(checkpointId) ||
+      ![QUAY_ENTRY.objectiveStageId, PIER_LOCK.objectiveStageId].includes(objectiveStageId)) return true;
 
   // A complete save containing later story state belongs to a newer reader.
   // Incomplete or ill-typed fields are damaged Phase 1 data and can fall back safely.

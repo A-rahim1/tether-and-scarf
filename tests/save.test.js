@@ -229,6 +229,8 @@ test('an invalid lock pair falls back to entry; coherent newer progress is read-
   for (const newer of [
     { ...save, campaignId: 'another-campaign' },
     { ...save, campaign: { ...save.campaign, checkpoint: later } },
+    { ...save, preview: undefined, campaign: { ...save.campaign, checkpoint: later } },
+    { ...save, campaign: { ...save.campaign, checkpoint: { ...PIER_LOCK, objectiveStageId: 'q1.channeling' } } },
     { ...save, campaign: { ...save.campaign, checkpoint: PIER_LOCK, verifiedTokenIds: ['01'] } },
   ]) {
     const original = JSON.stringify(newer, null, 2);

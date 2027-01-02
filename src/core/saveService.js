@@ -68,9 +68,9 @@ export function createCampaignSaveService(storage = () => window.localStorage) {
     if (typeof raw.campaignId === 'string' && raw.campaignId && raw.campaignId !== CAMPAIGN_ID) {
       return { error: 'saveFuture' };
     }
+    if (raw.campaignId === CAMPAIGN_ID && hasNewerCampaignProgress(raw.campaign)) return { error: 'saveFuture' };
     if (raw.campaignId !== CAMPAIGN_ID || raw.importComplete !== true ||
         !isRecord(raw.campaign) || !isRecord(raw.preview)) return { error: 'saveMalformed' };
-    if (hasNewerCampaignProgress(raw.campaign)) return { error: 'saveFuture' };
     return result;
   }
 
